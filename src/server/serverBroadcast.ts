@@ -48,6 +48,7 @@ import {
 } from "../lib/broadcastTtsRouting";
 import { reserveJobFunds, settleJobFunds, getOrCreateWallet } from "./serverBilling";
 import { getUserDecryptedKey, getUserAiSettingsSummary } from "./serverAiSettings";
+import { synthesizeByokTts } from "../lib/byokTts";
 
 // In-memory active jobs map (synced with R2)
 const activeJobs = new Map<string, BroadcastJobRecord>();
@@ -131,6 +132,7 @@ export interface BroadcastExecutionPlan {
     music: "platform_credits" | "own_key" | "workers_ai";
     sfx: "platform_credits" | "own_key" | "workers_ai";
   };
+  featureSettings: Record<string, any>;
 }
 
 export function resolveBroadcastExecutionPlan(
@@ -225,7 +227,7 @@ export function resolveBroadcastExecutionPlan(
   // it falls back to Workers AI!
   const hasVisionKey = Boolean(keys.google || keys.openai || keys.anthropic || keys.qwen);
   const hasDirectorKey = Boolean(keys.google || keys.anthropic || keys.openai || keys.qwen);
-  const hasTtsKey = Boolean(keys.elevenlabs || keys.openai);
+  const hasTtsKey = Boolean(keys.elevenlabs || keys.cartesia || keys.openai || keys.google);
   const hasMusicKey = Boolean(keys.elevenlabs);
   const hasSfxKey = Boolean(keys.elevenlabs);
 
@@ -237,7 +239,7 @@ export function resolveBroadcastExecutionPlan(
     if (secMode === "platform_credits" && isPaidPlatformRun) {
       return "platform_credits";
     }
-    if (secMode === "own_key" && hasKeyForStage) {
+    if (hasKeyForStage) {
       return "own_key";
     }
     return "workers_ai";
@@ -265,6 +267,7 @@ export function resolveBroadcastExecutionPlan(
     isPaidPlatformRun,
     keys,
     stageMode,
+    featureSettings: mergedSettings,
   };
 }
 
@@ -1391,8 +1394,30 @@ export function setupBroadcastRoutes(
       let audioBuffer: Buffer | null = null;
       let contentType = "audio/mpeg";
       let extension = "mp3";
+      let byokErrorMessage = "";
 
-      if (plan.stageMode.tts === "own_key" || plan.stageMode.tts === "platform_credits") {
+      if (plan.stageMode.tts === "own_key") {
+        const byokRes = await synthesizeByokTts({
+          text: cleanText,
+          character: character || "narrator",
+          language: lang,
+          preferredProvider: plan.featureSettings?.tts?.provider,
+          fallbackOrder: plan.featureSettings?.tts?.ttsFallbackOrder,
+          keys: {
+            elevenlabs: plan.keys.elevenlabs,
+            cartesia: plan.keys.cartesia,
+            openai: plan.keys.openai,
+            google: plan.keys.google,
+          },
+        });
+        if (byokRes.audio && byokRes.audio.bytes.byteLength > 0) {
+          audioBuffer = Buffer.from(byokRes.audio.bytes);
+          contentType = byokRes.audio.contentType;
+          extension = byokRes.audio.extension;
+        } else if (byokRes.errors.length > 0) {
+          byokErrorMessage = byokRes.errors.join("; ");
+        }
+      } else if (plan.stageMode.tts === "platform_credits") {
         audioBuffer = await synthesizeTtsCascade({
           text: cleanText,
           character: character || "narrator",
@@ -1402,12 +1427,20 @@ export function setupBroadcastRoutes(
           delivery,
           elevenLabsKey: plan.keys.elevenlabs,
           openAiKey: plan.keys.openai,
-          useGateway: plan.stageMode.tts === "platform_credits",
+          useGateway: true,
         });
       }
 
       // Fallback to Workers AI if not using paid/own key or if provider cascade returned null
       if (!audioBuffer) {
+        if (plan.stageMode.tts === "own_key" && !isLanguageSupportedFree(lang)) {
+          return res.status(502).json({
+            error: byokErrorMessage
+              ? `TTS synthesis with your API key failed (${byokErrorMessage}). Please verify your API key on /ai.`
+              : `TTS synthesis with your API key failed for language (${lang}). Please verify your API key on /ai.`,
+          });
+        }
+
         if (!isLanguageSupportedFree(lang)) {
           return res.status(400).json({
             error: getUnsupportedFreeTtsFeedbackMessage(lang),
@@ -1430,6 +1463,13 @@ export function setupBroadcastRoutes(
           contentType = sniffedResult.contentType || "audio/mpeg";
           extension = sniffedResult.extension || "mp3";
         }
+      }
+
+      if (audioBuffer && extension === "wav") {
+        return res.json({
+          audio_url: `data:${contentType};base64,${audioBuffer.toString("base64")}`,
+          content_type: contentType,
+        });
       }
 
       if (audioBuffer && extension !== "wav") {
@@ -1747,6 +1787,7 @@ export function setupBroadcastRoutes(
       let processedEvents = 0;
       let voicedEventsCount = 0;
       let unsupportedLangError: string | null = null;
+      let lastByokTtsError = "";
       const CONCURRENCY = 4;
 
       for (let i = 0; i < speakingEvents.length; i += CONCURRENCY) {
@@ -1763,8 +1804,29 @@ export function setupBroadcastRoutes(
             let contentType = "audio/mpeg";
             let audioBuf: Buffer | null = null;
 
-            // Try Own Key or Platform Credits first if configured for TTS stage
-            if (plan.stageMode.tts === "own_key" || plan.stageMode.tts === "platform_credits") {
+            // Try Own Key (ElevenLabs / Cartesia / OpenAI / Google Gemini TTS) or Platform Credits first
+            if (plan.stageMode.tts === "own_key") {
+              const byokRes = await synthesizeByokTts({
+                text: cleanText,
+                character: ev.character || "narrator",
+                language: lang,
+                preferredProvider: plan.featureSettings?.tts?.provider,
+                fallbackOrder: plan.featureSettings?.tts?.ttsFallbackOrder,
+                keys: {
+                  elevenlabs: plan.keys.elevenlabs,
+                  cartesia: plan.keys.cartesia,
+                  openai: plan.keys.openai,
+                  google: plan.keys.google,
+                },
+              });
+              if (byokRes.audio && byokRes.audio.bytes.byteLength > 0) {
+                audioBuf = Buffer.from(byokRes.audio.bytes);
+                extension = byokRes.audio.extension;
+                contentType = byokRes.audio.contentType;
+              } else if (byokRes.errors.length > 0) {
+                lastByokTtsError = byokRes.errors.join("; ");
+              }
+            } else if (plan.stageMode.tts === "platform_credits") {
               audioBuf = await synthesizeTtsCascade({
                 text: cleanText,
                 character: ev.character || "narrator",
@@ -1773,12 +1835,15 @@ export function setupBroadcastRoutes(
                 emotion: ev.emotion,
                 elevenLabsKey: plan.keys.elevenlabs,
                 openAiKey: plan.keys.openai,
-                useGateway: plan.stageMode.tts === "platform_credits",
+                useGateway: true,
               });
             }
 
             // Fallback to Workers AI if not using paid/own key or if provider cascade failed
             if (!audioBuf) {
+              if (plan.stageMode.tts === "own_key" && !isLanguageSupportedFree(lang)) {
+                return;
+              }
               if (!isLanguageSupportedFree(lang)) {
                 unsupportedLangError = getUnsupportedFreeTtsFeedbackMessage(lang);
                 return;
@@ -1801,8 +1866,11 @@ export function setupBroadcastRoutes(
               }
             }
 
-            // Persist ONLY valid non-WAV audio files (e.g. .mp3) to local cache & R2
-            if (audioBuf && extension !== "wav") {
+            // Inline WAV data URL for Gemini Native Audio TTS (never writes .wav files to disk/R2)
+            if (audioBuf && extension === "wav") {
+              ev.audio_url = `data:${contentType};base64,${audioBuf.toString("base64")}`;
+              voicedEventsCount++;
+            } else if (audioBuf && extension !== "wav") {
               const audioFileName = `${ev.id}.${extension}`;
               const localAudioPath = path.join(BROADCAST_CACHE_DIR, job.cache_key, "audio", audioFileName);
 
@@ -1846,9 +1914,14 @@ export function setupBroadcastRoutes(
 
       if (speakingEvents.length > 0 && voicedEventsCount === 0) {
         job.status = "failed";
-        job.error = !isLanguageSupportedFree(lang)
-          ? getUnsupportedFreeTtsFeedbackMessage(lang)
-          : "TTS voice synthesis failed to generate audio files. Please verify your API key in /ai settings or choose Platform Credits.";
+        job.error =
+          plan.stageMode.tts === "own_key"
+            ? lastByokTtsError
+              ? `TTS synthesis with your API key failed (${lastByokTtsError}). Please verify your API key in /ai settings.`
+              : "TTS synthesis with your API key failed to generate audio. Please verify your API key in /ai settings."
+            : !isLanguageSupportedFree(lang)
+            ? getUnsupportedFreeTtsFeedbackMessage(lang)
+            : "TTS voice synthesis failed to generate audio files. Please verify your API key in /ai settings or choose Platform Credits.";
         return;
       }
 

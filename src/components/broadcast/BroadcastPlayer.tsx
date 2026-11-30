@@ -65,6 +65,7 @@ import {
   isLanguageSupportedFree,
   getUnsupportedFreeTtsFeedbackMessage,
 } from "@/lib/broadcastTtsRouting";
+import { getApiUrl } from "@/lib/api";
 
 export function isNovelBook(book: any): boolean {
   if (!book) return false;
@@ -270,7 +271,7 @@ export function BroadcastPlayer({
     } catch (_) {}
 
     if (user?.uid) {
-      fetch(`/api/ai/user-settings`, {
+      fetch(`${getApiUrl()}/api/ai/user-settings`, {
         headers: { "x-user-id": user.uid },
       })
         .then((r) => (r.ok ? r.json() : null))
@@ -284,7 +285,14 @@ export function BroadcastPlayer({
           }
           if (data.maskedKeys && typeof data.maskedKeys === "object") {
             setHasServerApiKeys(Object.keys(data.maskedKeys).length > 0);
-            setHasTtsServerKey(Boolean(data.maskedKeys.elevenlabs || data.maskedKeys.openai));
+            setHasTtsServerKey(
+              Boolean(
+                data.maskedKeys.elevenlabs ||
+                  data.maskedKeys.cartesia ||
+                  data.maskedKeys.openai ||
+                  data.maskedKeys.google
+              )
+            );
           }
         })
         .catch(() => {});
@@ -292,10 +300,11 @@ export function BroadcastPlayer({
   }, [isOpen, user?.uid]);
 
   const ttsSectionMode = aiFeatureSettings?.tts?.mode || aiMainMode;
-  const isTtsOwnKey = ttsSectionMode === "own_key" && hasTtsServerKey;
+  const hasAnyTtsKey = hasTtsServerKey || Boolean(geminiApiKey && geminiApiKey.trim().length > 3);
   const isUsingPlatformCredits =
     ttsSectionMode === "platform_credits" &&
     (walletBalance > 0 || Boolean((user as any)?.is_paid || (user as any)?.plan === "paid"));
+  const isTtsOwnKey = hasAnyTtsKey && (ttsSectionMode === "own_key" || !isUsingPlatformCredits);
   const isWorkersAiFallback = !isUsingPlatformCredits && !isTtsOwnKey;
 
   // Compute cost estimate
@@ -409,6 +418,48 @@ export function BroadcastPlayer({
         }
       }
 
+      // Refresh user's saved AI keys & settings so clicking Broadcast/Retry immediately after /ai save never uses stale state
+      let latestMainMode = aiMainMode;
+      let latestFeatureSettings = aiFeatureSettings;
+      let latestHasTtsKey = hasAnyTtsKey;
+      if (user?.uid) {
+        try {
+          const settingsRes = await fetch(`${getApiUrl()}/api/ai/user-settings`, {
+            headers: { "x-user-id": user.uid },
+          });
+          if (settingsRes.ok) {
+            const uData = await settingsRes.json();
+            if (uData?.mainMode === "own_key" || uData?.mainMode === "platform_credits") {
+              latestMainMode = uData.mainMode;
+              setAiMainMode(uData.mainMode);
+            }
+            if (uData?.featureSettings) {
+              latestFeatureSettings = uData.featureSettings;
+              setAiFeatureSettings(uData.featureSettings);
+            }
+            if (uData?.maskedKeys && typeof uData.maskedKeys === "object") {
+              setHasServerApiKeys(Object.keys(uData.maskedKeys).length > 0);
+              const foundTtsKey = Boolean(
+                uData.maskedKeys.elevenlabs ||
+                  uData.maskedKeys.cartesia ||
+                  uData.maskedKeys.openai ||
+                  uData.maskedKeys.google
+              );
+              setHasTtsServerKey(foundTtsKey);
+              latestHasTtsKey = foundTtsKey || Boolean(geminiApiKey && geminiApiKey.trim().length > 3);
+            }
+          }
+        } catch (_) {}
+      }
+
+      const effectiveTtsMode = latestFeatureSettings?.tts?.mode || latestMainMode;
+      const effectiveUsingPlatformCredits =
+        effectiveTtsMode === "platform_credits" &&
+        (walletBalance > 0 || Boolean((user as any)?.is_paid || (user as any)?.plan === "paid"));
+      const effectiveTtsOwnKey =
+        latestHasTtsKey && (effectiveTtsMode === "own_key" || !effectiveUsingPlatformCredits);
+      const effectiveWorkersAiFallback = !effectiveUsingPlatformCredits && !effectiveTtsOwnKey;
+
       // If using free Cloudflare Workers AI fallback, verify language support (English & Spanish only)
       const sampleTextForLang =
         extraction.bookType === "novel"
@@ -417,7 +468,7 @@ export function BroadcastPlayer({
               .flatMap((p) => (p.lines || []).map((l) => l.text || ""))
               .join(" ");
       const detectedLang = detectLanguage(sampleTextForLang, extraction.language);
-      if (isWorkersAiFallback && !isLanguageSupportedFree(detectedLang)) {
+      if (effectiveWorkersAiFallback && !isLanguageSupportedFree(detectedLang)) {
         setJobStatus("failed");
         setErrorMessage(getUnsupportedFreeTtsFeedbackMessage(detectedLang));
         return;
@@ -432,7 +483,7 @@ export function BroadcastPlayer({
 
       setProgressPercent(35);
       setStatusMessage(
-        isUsingPlatformCredits
+        effectiveUsingPlatformCredits
           ? "Checking shared audio drama cache..."
           : "Checking local audio drama cache..."
       );
@@ -453,7 +504,7 @@ export function BroadcastPlayer({
       }
 
       // Submit or fetch cached job
-      const res = await fetch("/api/broadcast/job", {
+      const res = await fetch(`${getApiUrl()}/api/broadcast/job`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -466,10 +517,10 @@ export function BroadcastPlayer({
           extraction,
           user_id: user.uid || user.email,
           email: user.email,
-          is_paid: isUsingPlatformCredits,
-          use_platform_credits: isUsingPlatformCredits,
-          ai_main_mode: aiMainMode,
-          ai_feature_settings: aiFeatureSettings,
+          is_paid: effectiveUsingPlatformCredits,
+          use_platform_credits: effectiveUsingPlatformCredits,
+          ai_main_mode: effectiveTtsOwnKey ? "own_key" : latestMainMode,
+          ai_feature_settings: latestFeatureSettings,
           client_keys: {
             google: geminiApiKey?.trim() || undefined,
           },
@@ -487,14 +538,14 @@ export function BroadcastPlayer({
       // Immediate / cached script ready
       if (data.cached && data.script) {
         const cleanCachedScript = sanitizeScriptPlainText(data.script);
-        if (!isUsingPlatformCredits) {
+        if (!effectiveUsingPlatformCredits) {
           saveLocalBroadcastScript(cacheKey, cleanCachedScript);
         }
         setScript(cleanCachedScript);
         setJobStatus("ready");
         setProgressPercent(100);
         setStatusMessage(
-          isUsingPlatformCredits ? "Loaded from shared cache!" : "Saved to local cache!"
+          effectiveUsingPlatformCredits ? "Loaded from shared cache!" : "Saved to local cache!"
         );
         mixerRef.current?.loadScript(cleanCachedScript);
         setCurrentScene(cleanCachedScript.scenes[0] || null);
@@ -508,7 +559,7 @@ export function BroadcastPlayer({
       const jobId = data.job_id;
       setJobStatus("directing");
       setStatusMessage("Directing scenes and character voices...");
-      pollJobProgress(jobId, cacheKey, isUsingPlatformCredits);
+      pollJobProgress(jobId, cacheKey, effectiveUsingPlatformCredits);
     } catch (err: any) {
       console.error("[Broadcast] Extraction/Start Error:", err);
       setJobStatus("failed");

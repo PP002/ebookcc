@@ -254,6 +254,89 @@ export async function getWorkerUserDecryptedKey(
   }
 }
 
+export interface WorkerUserAiSnapshot {
+  keys: {
+    elevenlabs: string | null;
+    cartesia: string | null;
+    openai: string | null;
+    google: string | null;
+    anthropic: string | null;
+    qwen: string | null;
+  };
+  featureSettings: Record<string, UserFeatureSetting>;
+  mainMode: "platform_credits" | "own_key";
+}
+
+/**
+ * Loads a user's decrypted BYOK keys and saved AI feature settings for internal
+ * server-side Worker execution (never logged or returned to clients).
+ */
+export async function getWorkerUserAiSnapshot(
+  env: WorkerAiEnv,
+  userId: string | null
+): Promise<WorkerUserAiSnapshot> {
+  const emptyKeys = {
+    elevenlabs: null,
+    cartesia: null,
+    openai: null,
+    google: null,
+    anthropic: null,
+    qwen: null,
+  };
+  if (!userId || !isValidUserId(userId)) {
+    const built = buildUserFeatureSettings({});
+    return { keys: emptyKeys, featureSettings: built.featureSettings, mainMode: built.mainMode };
+  }
+
+  const [rawKeys, savedConfigs] = await Promise.all([
+    loadUserKeys(env, userId),
+    loadUserConfigs(env, userId),
+  ]);
+
+  const decryptOne = async (prov: string): Promise<string | null> => {
+    const rec = rawKeys[prov];
+    if (!rec || !rec.ciphertext || !rec.iv) return null;
+    try {
+      return await decryptApiKeyWebCrypto(env, rec.ciphertext, rec.iv);
+    } catch {
+      return null;
+    }
+  };
+
+  const [elevenlabs, cartesia, openai, google, anthropic, qwen] = await Promise.all([
+    decryptOne("elevenlabs"),
+    decryptOne("cartesia"),
+    decryptOne("openai"),
+    decryptOne("google"),
+    decryptOne("anthropic"),
+    decryptOne("qwen"),
+  ]);
+
+  const built = buildUserFeatureSettings(savedConfigs);
+  return {
+    keys: { elevenlabs, cartesia, openai, google, anthropic, qwen },
+    featureSettings: built.featureSettings,
+    mainMode: built.mainMode,
+  };
+}
+
+/**
+ * Resolve authenticated userId from Bearer token (verified with Supabase when configured),
+ * x-user-id header, or optional validated fallback body user_id.
+ */
+export async function resolveWorkerUserIdFromRequest(
+  request: Request,
+  env: WorkerAiEnv,
+  fallbackUserId?: unknown
+): Promise<string | null> {
+  const authUid = await resolveAuthenticatedUserId(request, env);
+  if (authUid) return authUid;
+  if (typeof fallbackUserId === "string" && isValidUserId(fallbackUserId.trim())) {
+    return fallbackUserId.trim();
+  }
+  return null;
+}
+
 /**
  * Resolve authenticated userId from Bearer token (verified with Supabase when configured)
  * or validated x-user-id header.

@@ -15,7 +15,12 @@ import {
   normalizeAndSniffAudio,
   ALL_SUPPORTED_LANGUAGES,
 } from "./lib/broadcastTtsRouting";
-import { handleWorkerAiSettingsRoute } from "./lib/workerAiSettings";
+import {
+  handleWorkerAiSettingsRoute,
+  getWorkerUserAiSnapshot,
+  resolveWorkerUserIdFromRequest,
+} from "./lib/workerAiSettings";
+import { synthesizeByokTts, hasAnyByokTtsKey } from "./lib/byokTts";
 
 export interface R2HttpMetadata {
   contentType?: string;
@@ -2955,6 +2960,67 @@ export default {
         const lang = detectLanguage(cleanText, declaredLang);
         const character = body.character || "narrator";
 
+        // Resolve user's saved BYOK TTS keys from encrypted KV/R2 vault
+        const userId = await resolveWorkerUserIdFromRequest(request, env, body.user_id);
+        const userAi = await getWorkerUserAiSnapshot(env, userId);
+        const clientKeys = body.client_keys || {};
+        const cleanOptKey = (v: unknown) =>
+          typeof v === "string" && v.trim().length > 3 ? v.trim() : null;
+        const ttsKeys = {
+          elevenlabs: userAi.keys.elevenlabs || cleanOptKey(clientKeys.elevenlabs),
+          cartesia: userAi.keys.cartesia || cleanOptKey(clientKeys.cartesia),
+          openai: userAi.keys.openai || cleanOptKey(clientKeys.openai),
+          google: userAi.keys.google || cleanOptKey(clientKeys.google),
+        };
+        const userHasByokTtsKey = hasAnyByokTtsKey(ttsKeys);
+        const mergedTtsSetting = {
+          ...userAi.featureSettings?.tts,
+          ...(body.ai_feature_settings?.tts || {}),
+        };
+
+        if (userHasByokTtsKey) {
+          const byokRes = await synthesizeByokTts({
+            text: cleanText,
+            character,
+            language: lang,
+            preferredProvider: mergedTtsSetting?.provider,
+            fallbackOrder: mergedTtsSetting?.ttsFallbackOrder,
+            keys: ttsKeys,
+          });
+          if (byokRes.audio && byokRes.audio.bytes.byteLength > 0) {
+            const shouldUploadToR2 = Boolean(body.use_platform_credits || body.is_paid);
+            if (shouldUploadToR2 && body.cache_key && body.event_id && byokRes.audio.extension !== "wav") {
+              const r2 = getR2Bucket(env);
+              if (r2) {
+                const r2Key = `broadcast/${body.cache_key}/audio/${body.event_id}.${byokRes.audio.extension}`;
+                await r2.put(r2Key, byokRes.audio.bytes, {
+                  httpMetadata: { contentType: byokRes.audio.contentType },
+                }).catch(() => {});
+              }
+            }
+            return new Response(byokRes.audio.bytes as unknown as BodyInit, {
+              headers: {
+                "Content-Type": byokRes.audio.contentType,
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "X-Audio-Format": byokRes.audio.contentType,
+                "X-TTS-Provider": byokRes.audio.provider,
+                ...corsHeaders,
+              },
+            });
+          }
+          if (!isLanguageSupportedFree(lang)) {
+            return jsonResponse(
+              {
+                error:
+                  byokRes.errors.length > 0
+                    ? `TTS synthesis with your API key failed (${byokRes.errors.join("; ")}). Please check your key on /ai settings.`
+                    : `TTS synthesis with your API key failed for language (${lang}). Please check your key on /ai settings.`,
+              },
+              502
+            );
+          }
+        }
+
         if (!isLanguageSupportedFree(lang)) {
           return jsonResponse({
             error: getUnsupportedFreeTtsFeedbackMessage(lang),
@@ -3117,7 +3183,25 @@ export default {
 
         const shouldUploadToR2 = Boolean(body.use_platform_credits || body.is_paid);
 
-        // Check language support for free Workers AI tier (English & Spanish only)
+        // Resolve user's saved encrypted BYOK TTS keys & settings from KV/R2
+        const userId = await resolveWorkerUserIdFromRequest(request, env, body.user_id);
+        const userAi = await getWorkerUserAiSnapshot(env, userId);
+        const clientKeys = body.client_keys || {};
+        const cleanOptKey = (v: unknown) =>
+          typeof v === "string" && v.trim().length > 3 ? v.trim() : null;
+        const ttsKeys = {
+          elevenlabs: userAi.keys.elevenlabs || cleanOptKey(clientKeys.elevenlabs),
+          cartesia: userAi.keys.cartesia || cleanOptKey(clientKeys.cartesia),
+          openai: userAi.keys.openai || cleanOptKey(clientKeys.openai),
+          google: userAi.keys.google || cleanOptKey(clientKeys.google),
+        };
+        const userHasByokTtsKey = hasAnyByokTtsKey(ttsKeys);
+        const mergedTtsSetting = {
+          ...userAi.featureSettings?.tts,
+          ...(body.ai_feature_settings?.tts || {}),
+        };
+
+        // Check language support: only enforce free Workers AI language restriction when no BYOK TTS key is configured
         const rawText = String(extraction.chapterText || "");
         const sampleText =
           rawText ||
@@ -3126,7 +3210,7 @@ export default {
             .join(" ");
         const lang = detectLanguage(sampleText, extraction.language);
 
-        if (!isLanguageSupportedFree(lang)) {
+        if (!userHasByokTtsKey && !isLanguageSupportedFree(lang)) {
           return jsonResponse({
             cached: false,
             status: "failed",
@@ -3326,8 +3410,48 @@ export default {
           created_at: Date.now(),
         };
 
-        // Synthesize TTS for events via Workers AI (env.AI)
+        // Synthesize TTS for events: use user's saved BYOK TTS key(s) first, then fall back to Workers AI (en/es)
         // Upload to R2 ONLY when generated by the Platform Credits plan; otherwise return inline data URLs to save locally
+        const targetEvents = script.scenes[0].events;
+        let voicedCount = 0;
+        let lastByokError = "";
+
+        if (userHasByokTtsKey) {
+          for (let i = 0; i < targetEvents.length; i += 4) {
+            const batch = targetEvents.slice(i, i + 4);
+            await Promise.all(
+              batch.map(async (ev: any) => {
+                if (!ev.text) return;
+                const byokRes = await synthesizeByokTts({
+                  text: ev.text,
+                  character: ev.character || "narrator",
+                  language: lang,
+                  preferredProvider: mergedTtsSetting?.provider,
+                  fallbackOrder: mergedTtsSetting?.ttsFallbackOrder,
+                  keys: ttsKeys,
+                });
+                if (byokRes.audio && byokRes.audio.bytes.byteLength > 0) {
+                  if (shouldUploadToR2 && r2 && byokRes.audio.extension !== "wav") {
+                    const fileName = `${ev.id}.${byokRes.audio.extension}`;
+                    await r2.put(
+                      `broadcast/${cache_key}/audio/${fileName}`,
+                      byokRes.audio.bytes,
+                      { httpMetadata: { contentType: byokRes.audio.contentType } }
+                    );
+                    ev.audio_url = `/api/broadcast/asset/${encodeURIComponent(cache_key)}/audio/${fileName}`;
+                  } else {
+                    ev.audio_url = `data:${byokRes.audio.contentType};base64,${uint8ArrayToBase64(byokRes.audio.bytes)}`;
+                  }
+                  voicedCount++;
+                } else if (byokRes.errors.length > 0) {
+                  lastByokError = byokRes.errors.join("; ");
+                }
+              })
+            );
+          }
+        }
+
+        // Fallback to Workers AI for any unvoiced events if language is supported on free tier (en/es)
         if (env.AI && isLanguageSupportedFree(lang)) {
           const routing = resolveFreeTtsModel(lang);
           if (routing) {
@@ -3338,9 +3462,9 @@ export default {
               attempts.push({ model: routing.fallbackModel, provider: "inworld" });
             }
 
-            const targetEvents = script.scenes[0].events;
-            for (let i = 0; i < targetEvents.length; i += 4) {
-              const batch = targetEvents.slice(i, i + 4);
+            const unvoicedEvents = targetEvents.filter((ev: any) => ev.text && !ev.audio_url);
+            for (let i = 0; i < unvoicedEvents.length; i += 4) {
+              const batch = unvoicedEvents.slice(i, i + 4);
               await Promise.all(
                 batch.map(async (ev: any) => {
                   if (!ev.text) return;
@@ -3374,6 +3498,7 @@ export default {
                         } else {
                           ev.audio_url = `data:${sniffed.contentType};base64,${uint8ArrayToBase64(rawBytes)}`;
                         }
+                        voicedCount++;
                         break;
                       }
                     } catch (_) {}
@@ -3382,6 +3507,16 @@ export default {
               );
             }
           }
+        }
+
+        if (targetEvents.length > 0 && voicedCount === 0 && userHasByokTtsKey) {
+          return jsonResponse({
+            cached: false,
+            status: "failed",
+            error: lastByokError
+              ? `TTS synthesis using your API key failed (${lastByokError}). Please verify your API key and selected provider on /ai.`
+              : "TTS synthesis using your API key failed to generate audio. Please verify your API key on /ai.",
+          }, 200);
         }
 
         if (shouldUploadToR2 && r2) {

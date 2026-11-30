@@ -85,9 +85,9 @@ function wrapPcm16ToWav(pcmBytes: Uint8Array, sampleRate = 24000, channels = 1):
 function pickGeminiVoice(character: string): string {
   const c = (character || "narrator").toLowerCase();
   if (c === "narrator") return "Charon";
-  if (c === "c2" || c.includes("female") || c.includes("girl") || c.includes("woman")) return "Aoede";
+  if (c === "c2" || c.includes("female") || c.includes("girl") || c.includes("woman")) return "Kore";
   if (c === "c1" || c.includes("male") || c.includes("protagonist")) return "Fenrir";
-  const pool = ["Kore", "Puck", "Orus", "Leda", "Zephyr"];
+  const pool = ["Puck", "Zephyr", "Kore", "Charon", "Fenrir"];
   let hash = 0;
   for (let i = 0; i < c.length; i++) hash = (hash * 31 + c.charCodeAt(i)) >>> 0;
   return pool[hash % pool.length];
@@ -113,25 +113,19 @@ function pickElevenLabsVoice(character: string, isEnglish: boolean): string {
   return "21m00Tcm4TlvDq8ikWAM";
 }
 
-function pickGoogleCloudLangCode(lang: string): string {
-  const norm = (lang || "en").toLowerCase().split(/[-_]/)[0];
-  const map: Record<string, string> = {
-    en: "en-GB",
-    fr: "fr-FR",
-    es: "es-ES",
-    de: "de-DE",
-    it: "it-IT",
-    pt: "pt-BR",
-    ja: "ja-JP",
-    ko: "ko-KR",
-    zh: "cmn-CN",
-    ru: "ru-RU",
-    ar: "ar-XA",
-    hi: "hi-IN",
-    nl: "nl-NL",
-    pl: "pl-PL",
-  };
-  return map[norm] || "en-US";
+function resolveGeminiTtsModel(preferredModel?: string): string {
+  if (!preferredModel) return "gemini-3.8-flash-tts";
+  const trimmed = preferredModel.trim();
+  if (trimmed === "gemini-3.8-flash-tts" || trimmed === "gemini-3.8-flash-lite-tts") {
+    return trimmed;
+  }
+  if (trimmed === "gemini-3.8-live") {
+    return "gemini-3.8-flash-tts";
+  }
+  if (trimmed.startsWith("gemini-") && trimmed.includes("tts")) {
+    return trimmed;
+  }
+  return "gemini-3.8-flash-tts";
 }
 
 async function callElevenLabsTts(
@@ -284,26 +278,27 @@ async function callGoogleTts(
   apiKey: string,
   text: string,
   character: string,
-  lang: string
+  preferredModel?: string
 ): Promise<{ audio?: ByokTtsResult; error?: string }> {
   const voiceName = pickGeminiVoice(character);
-  let geminiErr = "";
+  const modelId = resolveGeminiTtsModel(preferredModel);
 
-  // 1. Primary: Google Gemini Native Audio TTS (works with standard Gemini API keys)
   try {
     const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
       {
         method: "POST",
         signal: AbortSignal.timeout(22000),
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey,
+          "User-Agent": "aistudio-build",
         },
         body: JSON.stringify({
           contents: [
             {
-              parts: [{ text: `Read the following verbatim without adding any extra words:\n${text}` }],
+              role: "user",
+              parts: [{ text }],
             },
           ],
           generationConfig: {
@@ -323,7 +318,7 @@ async function callGoogleTts(
       const parts = json?.candidates?.[0]?.content?.parts || [];
       const audioPart = parts.find((p: any) => p?.inlineData?.data);
       if (audioPart?.inlineData?.data) {
-        const mime: string = String(audioPart.inlineData.mimeType || "audio/L16;codec=pcm;rate=24000");
+        const mime: string = String(audioPart.inlineData.mimeType || "audio/wav");
         const rawBytes = base64ToUint8Array(audioPart.inlineData.data);
         if (rawBytes.byteLength > 0) {
           if (mime.includes("mpeg") || mime.includes("mp3")) {
@@ -346,7 +341,6 @@ async function callGoogleTts(
               },
             };
           }
-          // Parse sample rate if provided (default 24000 for Gemini TTS PCM)
           const rateMatch = mime.match(/rate=(\d+)/i);
           const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
           const isAlreadyWav =
@@ -366,69 +360,31 @@ async function callGoogleTts(
           };
         }
       }
-      geminiErr = "Gemini TTS returned no audio data.";
-    } else {
-      const errBody: any = await res.json().catch(() => ({}));
-      geminiErr = errBody?.error?.message || `HTTP ${res.status}`;
+      return { error: `Google Gemini TTS (${modelId}): Model returned no audio data.` };
     }
+
+    const errBody: any = await res.json().catch(() => ({}));
+    const msg = errBody?.error?.message || `HTTP ${res.status}`;
+    return { error: `Google Gemini TTS (${modelId}): ${msg}` };
   } catch (e: any) {
-    geminiErr = e?.message || "Gemini TTS request failed";
+    return { error: `Google Gemini TTS (${modelId}): ${e?.message || "Request failed"}` };
   }
-
-  // 2. Secondary fallback: Google Cloud Text-to-Speech API (MP3) if key has Cloud TTS enabled
-  try {
-    const res = await fetch("https://texttospeech.googleapis.com/v1/text:synthesize", {
-      method: "POST",
-      signal: AbortSignal.timeout(15000),
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        input: { text },
-        voice: {
-          languageCode: pickGoogleCloudLangCode(lang),
-          ssmlGender: character === "c2" ? "FEMALE" : "MALE",
-        },
-        audioConfig: {
-          audioEncoding: "MP3",
-        },
-      }),
-    });
-
-    if (res.ok) {
-      const json: any = await res.json();
-      if (json?.audioContent) {
-        const mp3Bytes = base64ToUint8Array(json.audioContent);
-        if (mp3Bytes.byteLength > 0) {
-          return {
-            audio: {
-              bytes: mp3Bytes,
-              contentType: "audio/mpeg",
-              extension: "mp3",
-              provider: "google",
-            },
-          };
-        }
-      }
-    }
-  } catch {
-    // Ignore secondary fallback error and surface primary Gemini error
-  }
-
-  return { error: `Google Gemini TTS: ${geminiErr || "Synthesis failed"}` };
 }
 
 /**
  * Synthesizes speech using the user's own API key(s) in configured priority order.
+ * Supports a per-job `disabledProviders` circuit-breaker Set so any provider that fails
+ * once during a job is skipped on remaining lines instead of exhausting Cloudflare Worker subrequest limits.
  */
 export async function synthesizeByokTts(params: {
   text: string;
   character: string;
   language?: string;
   preferredProvider?: string;
+  preferredModel?: string;
   fallbackOrder?: string[];
   keys: ByokTtsKeys;
+  disabledProviders?: Set<string>;
 }): Promise<ByokTtsResponse> {
   const lang = (params.language || "en").toLowerCase().split(/[-_]/)[0];
   const isEnglish = lang === "en";
@@ -449,37 +405,72 @@ export async function synthesizeByokTts(params: {
   const errors: string[] = [];
 
   for (const prov of candidateOrder) {
+    if (params.disabledProviders?.has(prov)) continue;
+
     if (prov === "elevenlabs" && params.keys.elevenlabs) {
       try {
         const res = await callElevenLabsTts(params.keys.elevenlabs, params.text, params.character, isEnglish);
         if (res.audio) return { audio: res.audio, errors };
-        if (res.error) errors.push(res.error);
+        if (res.error) {
+          errors.push(res.error);
+          params.disabledProviders?.add("elevenlabs");
+          if (res.error.includes("Too many subrequests")) break;
+        }
       } catch (e: any) {
-        errors.push(`ElevenLabs: ${e?.message || "Network error"}`);
+        const msg = `ElevenLabs: ${e?.message || "Network error"}`;
+        errors.push(msg);
+        params.disabledProviders?.add("elevenlabs");
+        if (msg.includes("Too many subrequests")) break;
       }
     } else if (prov === "cartesia" && params.keys.cartesia) {
       try {
         const res = await callCartesiaTts(params.keys.cartesia, params.text, params.character, lang);
         if (res.audio) return { audio: res.audio, errors };
-        if (res.error) errors.push(res.error);
+        if (res.error) {
+          errors.push(res.error);
+          params.disabledProviders?.add("cartesia");
+          if (res.error.includes("Too many subrequests")) break;
+        }
       } catch (e: any) {
-        errors.push(`Cartesia: ${e?.message || "Network error"}`);
+        const msg = `Cartesia: ${e?.message || "Network error"}`;
+        errors.push(msg);
+        params.disabledProviders?.add("cartesia");
+        if (msg.includes("Too many subrequests")) break;
       }
     } else if (prov === "openai" && params.keys.openai) {
       try {
         const res = await callOpenAiTts(params.keys.openai, params.text, params.character, isEnglish);
         if (res.audio) return { audio: res.audio, errors };
-        if (res.error) errors.push(res.error);
+        if (res.error) {
+          errors.push(res.error);
+          params.disabledProviders?.add("openai");
+          if (res.error.includes("Too many subrequests")) break;
+        }
       } catch (e: any) {
-        errors.push(`OpenAI TTS: ${e?.message || "Network error"}`);
+        const msg = `OpenAI TTS: ${e?.message || "Network error"}`;
+        errors.push(msg);
+        params.disabledProviders?.add("openai");
+        if (msg.includes("Too many subrequests")) break;
       }
     } else if (prov === "google" && params.keys.google) {
       try {
-        const res = await callGoogleTts(params.keys.google, params.text, params.character, lang);
+        const res = await callGoogleTts(
+          params.keys.google,
+          params.text,
+          params.character,
+          params.preferredModel
+        );
         if (res.audio) return { audio: res.audio, errors };
-        if (res.error) errors.push(res.error);
+        if (res.error) {
+          errors.push(res.error);
+          params.disabledProviders?.add("google");
+          if (res.error.includes("Too many subrequests")) break;
+        }
       } catch (e: any) {
-        errors.push(`Google Gemini TTS: ${e?.message || "Network error"}`);
+        const msg = `Google Gemini TTS: ${e?.message || "Network error"}`;
+        errors.push(msg);
+        params.disabledProviders?.add("google");
+        if (msg.includes("Too many subrequests")) break;
       }
     }
   }

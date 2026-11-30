@@ -244,7 +244,7 @@ export function resolveBroadcastExecutionPlan(
     if (secMode === "platform_credits" && isPaidPlatformRun) {
       return "platform_credits";
     }
-    if (hasKeyForStage) {
+    if (secMode === "own_key" && hasKeyForStage) {
       return "own_key";
     }
     return "workers_ai";
@@ -1415,6 +1415,7 @@ export function setupBroadcastRoutes(
           character: character || "narrator",
           language: lang,
           preferredProvider: plan.featureSettings?.tts?.provider,
+          preferredModel: plan.featureSettings?.tts?.model,
           fallbackOrder: plan.featureSettings?.tts?.ttsFallbackOrder,
           keys: {
             elevenlabs: plan.keys.elevenlabs,
@@ -1821,6 +1822,7 @@ export function setupBroadcastRoutes(
       let voicedEventsCount = 0;
       let unsupportedLangError: string | null = null;
       let lastByokTtsError = "";
+      const disabledByokProviders = new Set<string>();
       const CONCURRENCY = 4;
 
       for (let i = 0; i < speakingEvents.length; i += CONCURRENCY) {
@@ -1844,6 +1846,7 @@ export function setupBroadcastRoutes(
                 character: ev.character || "narrator",
                 language: lang,
                 preferredProvider: plan.featureSettings?.tts?.provider,
+                preferredModel: plan.featureSettings?.tts?.model,
                 fallbackOrder: plan.featureSettings?.tts?.ttsFallbackOrder,
                 keys: {
                   elevenlabs: plan.keys.elevenlabs,
@@ -1851,12 +1854,13 @@ export function setupBroadcastRoutes(
                   openai: plan.keys.openai,
                   google: plan.keys.google,
                 },
+                disabledProviders: disabledByokProviders,
               });
               if (byokRes.audio && byokRes.audio.bytes.byteLength > 0) {
                 audioBuf = Buffer.from(byokRes.audio.bytes);
                 extension = byokRes.audio.extension;
                 contentType = byokRes.audio.contentType;
-              } else if (byokRes.errors.length > 0) {
+              } else if (byokRes.errors.length > 0 && !lastByokTtsError) {
                 lastByokTtsError = byokRes.errors.join("; ");
               }
             } else if (plan.stageMode.tts === "platform_credits") {

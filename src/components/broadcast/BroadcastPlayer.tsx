@@ -307,7 +307,7 @@ export function BroadcastPlayer({
   const isUsingPlatformCredits =
     ttsSectionMode === "platform_credits" &&
     (walletBalance > 0 || Boolean((user as any)?.is_paid || (user as any)?.plan === "paid"));
-  const isTtsOwnKey = hasAnyTtsKey && (ttsSectionMode === "own_key" || !isUsingPlatformCredits);
+  const isTtsOwnKey = hasAnyTtsKey && ttsSectionMode === "own_key";
   const isWorkersAiFallback = !isUsingPlatformCredits && !isTtsOwnKey;
 
   // Compute cost estimate
@@ -471,12 +471,12 @@ export function BroadcastPlayer({
       const effectiveUsingPlatformCredits =
         effectiveTtsMode === "platform_credits" &&
         (walletBalance > 0 || Boolean((user as any)?.is_paid || (user as any)?.plan === "paid"));
-      const effectiveTtsOwnKey =
-        latestHasTtsKey && (effectiveTtsMode === "own_key" || !effectiveUsingPlatformCredits);
+      const effectiveTtsOwnKey = latestHasTtsKey && effectiveTtsMode === "own_key";
       const effectiveWorkersAiFallback = !effectiveUsingPlatformCredits && !effectiveTtsOwnKey;
-      const expectsMusicSfx = effectiveUsingPlatformCredits || latestHasElevenLabsKey;
+      const expectsMusicSfx =
+        effectiveUsingPlatformCredits || (effectiveTtsOwnKey && latestHasElevenLabsKey);
 
-      // If using free Cloudflare Workers AI fallback, verify language support (English & Spanish only)
+      // If using free Cloudflare Workers AI fallback with no saved TTS key, verify language support (English & Spanish only)
       const sampleTextForLang =
         extraction.bookType === "novel"
           ? String(extraction.chapterText || "")
@@ -484,7 +484,7 @@ export function BroadcastPlayer({
               .flatMap((p) => (p.lines || []).map((l) => l.text || ""))
               .join(" ");
       const detectedLang = detectLanguage(sampleTextForLang, extraction.language);
-      if (effectiveWorkersAiFallback && !isLanguageSupportedFree(detectedLang)) {
+      if (effectiveWorkersAiFallback && !latestHasTtsKey && !isLanguageSupportedFree(detectedLang)) {
         setJobStatus("failed");
         setErrorMessage(getUnsupportedFreeTtsFeedbackMessage(detectedLang));
         return;
@@ -941,9 +941,9 @@ export function BroadcastPlayer({
             ) : jobStatus === "failed" ? (
               /* 4. ERROR STATE */
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 py-2 px-1 text-destructive">
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                  <span className="text-xs font-medium leading-relaxed">
+                <div className="flex items-start gap-2.5 select-text">
+                  <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 select-none" />
+                  <span className="text-xs font-medium leading-relaxed select-text cursor-text">
                     {errorMessage || "Audio Drama generation encountered an issue."}
                   </span>
                 </div>

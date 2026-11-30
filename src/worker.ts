@@ -3206,8 +3206,25 @@ export default {
           ...userAi.featureSettings?.tts,
           ...(body.ai_feature_settings?.tts || {}),
         };
+        const effectiveMainMode =
+          body.ai_main_mode === "own_key" || body.ai_main_mode === "platform_credits"
+            ? body.ai_main_mode
+            : userAi.mainMode || "platform_credits";
+        const effectiveTtsMode =
+          mergedTtsSetting?.mode === "own_key" || mergedTtsSetting?.mode === "platform_credits"
+            ? mergedTtsSetting.mode
+            : effectiveMainMode;
 
-        // Check language support: only enforce free Workers AI language restriction when no BYOK TTS key is configured
+        // Platform-level keys (if configured as Worker secrets) for Platform Credits mode
+        const platformTtsKeys = {
+          elevenlabs: cleanOptKey((env as any).ELEVENLABS_API_KEY),
+          cartesia: cleanOptKey((env as any).CARTESIA_API_KEY),
+          openai: cleanOptKey((env as any).OPENAI_API_KEY),
+          google: cleanOptKey((env as any).GEMINI_API_KEY),
+        };
+        const hasPlatformTtsKey = hasAnyByokTtsKey(platformTtsKeys);
+
+        // Check language support
         const rawText = String(extraction.chapterText || "");
         const sampleText =
           rawText ||
@@ -3216,7 +3233,17 @@ export default {
             .join(" ");
         const lang = detectLanguage(sampleText, extraction.language);
 
-        if (!userHasByokTtsKey && !isLanguageSupportedFree(lang)) {
+        // Only use user BYOK keys when Own Key mode is explicitly selected
+        const useUserByokKeys = effectiveTtsMode === "own_key" && userHasByokTtsKey;
+        const activeCloudKeys =
+          effectiveTtsMode === "platform_credits" && hasPlatformTtsKey
+            ? platformTtsKeys
+            : useUserByokKeys
+            ? ttsKeys
+            : { elevenlabs: null, cartesia: null, openai: null, google: null };
+        const hasActiveCloudTtsKey = hasAnyByokTtsKey(activeCloudKeys);
+
+        if (!hasActiveCloudTtsKey && !isLanguageSupportedFree(lang)) {
           return jsonResponse({
             cached: false,
             status: "failed",
@@ -3226,7 +3253,24 @@ export default {
           }, 200);
         }
 
-        const hasElevenLabsKey = Boolean(ttsKeys.elevenlabs && ttsKeys.elevenlabs.trim().length > 3);
+        const mergedMusicSetting = {
+          ...userAi.featureSettings?.music,
+          ...(body.ai_feature_settings?.music || {}),
+        };
+        const mergedSfxSetting = {
+          ...userAi.featureSettings?.sfx,
+          ...(body.ai_feature_settings?.sfx || {}),
+        };
+        const activeElevenLabsKey =
+          (effectiveTtsMode === "own_key" ||
+            mergedMusicSetting?.mode === "own_key" ||
+            mergedSfxSetting?.mode === "own_key") &&
+          ttsKeys.elevenlabs
+            ? ttsKeys.elevenlabs
+            : shouldUploadToR2 && (platformTtsKeys.elevenlabs || ttsKeys.elevenlabs)
+            ? platformTtsKeys.elevenlabs || ttsKeys.elevenlabs
+            : null;
+        const hasElevenLabsKey = Boolean(activeElevenLabsKey && activeElevenLabsKey.trim().length > 3);
         const musicSfxEnabled = hasElevenLabsKey || shouldUploadToR2;
 
         const r2 = getR2Bucket(env);
@@ -3262,10 +3306,12 @@ export default {
           }
         }
 
-        // 2. Build script and synthesize via Workers AI (env.AI)
+        // 2. Build script with compact event chunking (max 12 events per batch to stay well under Cloudflare's 50-subrequest limit)
         const isEnglish = lang.startsWith("en");
+        const MAX_CHUNK_CHARS = 420;
+        const MAX_EVENTS_PER_BATCH = 12;
 
-        const splitLongChunk = (text: string, maxLen = 240): string[] => {
+        const splitLongChunk = (text: string, maxLen = MAX_CHUNK_CHARS): string[] => {
           const clean = text.replace(/\s+/g, " ").trim();
           if (!clean) return [];
           if (clean.length <= maxLen) return [clean];
@@ -3314,8 +3360,10 @@ export default {
                   pause_after_ms: 380,
                   source: { page: page.pageIndex, bbox: line.bbox },
                 });
+                if (events.length >= MAX_EVENTS_PER_BATCH) break;
               }
             }
+            if (events.length >= MAX_EVENTS_PER_BATCH) break;
           }
         } else {
           const rawEvents: any[] = [];
@@ -3328,7 +3376,7 @@ export default {
             while ((match = quoteRegex.exec(para)) !== null) {
               if (match.index > lastIdx) {
                 const nar = extractVerbatimTtsText(para.slice(lastIdx, match.index));
-                for (const chunk of splitLongChunk(nar, 240)) {
+                for (const chunk of splitLongChunk(nar, MAX_CHUNK_CHARS)) {
                   rawEvents.push({ type: "narration", character: "narrator", text: chunk, pause_after_ms: 300 });
                 }
               }
@@ -3336,7 +3384,7 @@ export default {
               if (dlg) {
                 charToggle++;
                 const charId = charToggle % 2 === 1 ? "c1" : "c2";
-                for (const chunk of splitLongChunk(dlg, 240)) {
+                for (const chunk of splitLongChunk(dlg, MAX_CHUNK_CHARS)) {
                   rawEvents.push({ type: "dialogue", character: charId, text: chunk, pause_after_ms: 380 });
                 }
               }
@@ -3344,7 +3392,7 @@ export default {
             }
             if (lastIdx < para.length) {
               const rem = extractVerbatimTtsText(para.slice(lastIdx));
-              for (const chunk of splitLongChunk(rem, 240)) {
+              for (const chunk of splitLongChunk(rem, MAX_CHUNK_CHARS)) {
                 rawEvents.push({ type: "narration", character: "narrator", text: chunk, pause_after_ms: 350 });
               }
             }
@@ -3356,7 +3404,7 @@ export default {
               prev &&
               prev.type === "narration" &&
               ev.type === "narration" &&
-              (prev.text.length + ev.text.length) < 250
+              (prev.text.length + ev.text.length) < MAX_CHUNK_CHARS
             ) {
               prev.text = `${prev.text} ${ev.text}`.trim();
             } else {
@@ -3369,17 +3417,17 @@ export default {
                 pause_after_ms: ev.pause_after_ms,
               });
             }
-            if (events.length >= 24) break;
+            if (events.length >= MAX_EVENTS_PER_BATCH) break;
           }
         }
 
-        const sceneEvents = events.slice(0, 24);
+        const sceneEvents = events.slice(0, MAX_EVENTS_PER_BATCH);
         const inferredScore = musicSfxEnabled
           ? inferSceneMusicAndSfxCues(sceneEvents, title || extraction.title || "")
           : null;
 
         if (inferredScore) {
-          for (const target of inferredScore.sfxTargets) {
+          for (const target of inferredScore.sfxTargets.slice(0, 2)) {
             const targetEv = sceneEvents[target.eventIndex];
             if (targetEv) {
               targetEv.sfx_prompt = target.prompt;
@@ -3439,48 +3487,49 @@ export default {
           created_at: Date.now(),
         };
 
-        // Synthesize TTS for events: use user's saved BYOK TTS key(s) first, then fall back to Workers AI (en/es)
-        // Upload to R2 ONLY when generated by the Platform Credits plan; otherwise return inline data URLs to save locally
+        // 3. Synthesize TTS for events with per-job provider circuit-breaking & subrequest budget guard
         const targetEvents = script.scenes[0].events;
         let voicedCount = 0;
-        let lastByokError = "";
+        let firstByokError = "";
+        const disabledProviders = new Set<string>();
 
-        if (userHasByokTtsKey) {
-          for (let i = 0; i < targetEvents.length; i += 4) {
-            const batch = targetEvents.slice(i, i + 4);
-            await Promise.all(
-              batch.map(async (ev: any) => {
-                if (!ev.text) return;
-                const byokRes = await synthesizeByokTts({
-                  text: ev.text,
-                  character: ev.character || "narrator",
-                  language: lang,
-                  preferredProvider: mergedTtsSetting?.provider,
-                  fallbackOrder: mergedTtsSetting?.ttsFallbackOrder,
-                  keys: ttsKeys,
-                });
-                if (byokRes.audio && byokRes.audio.bytes.byteLength > 0) {
-                  if (shouldUploadToR2 && r2 && byokRes.audio.extension !== "wav") {
-                    const fileName = `${ev.id}.${byokRes.audio.extension}`;
-                    await r2.put(
-                      `broadcast/${cache_key}/audio/${fileName}`,
-                      byokRes.audio.bytes,
-                      { httpMetadata: { contentType: byokRes.audio.contentType } }
-                    );
-                    ev.audio_url = `/api/broadcast/asset/${encodeURIComponent(cache_key)}/audio/${fileName}`;
-                  } else {
-                    ev.audio_url = `data:${byokRes.audio.contentType};base64,${uint8ArrayToBase64(byokRes.audio.bytes)}`;
-                  }
-                  voicedCount++;
-                } else if (byokRes.errors.length > 0) {
-                  lastByokError = byokRes.errors.join("; ");
-                }
-              })
-            );
+        if (hasActiveCloudTtsKey && targetEvents.length > 0) {
+          const synthesizeEventWithCloudKey = async (ev: any) => {
+            if (!ev?.text) return;
+            const byokRes = await synthesizeByokTts({
+              text: ev.text,
+              character: ev.character || "narrator",
+              language: lang,
+              preferredProvider: mergedTtsSetting?.provider,
+              preferredModel: mergedTtsSetting?.model,
+              fallbackOrder: mergedTtsSetting?.ttsFallbackOrder,
+              keys: activeCloudKeys,
+              disabledProviders,
+            });
+            if (byokRes.audio && byokRes.audio.bytes.byteLength > 0) {
+              // Always inline data URLs inside script.json to avoid N extra R2 subrequests per invocation
+              ev.audio_url = `data:${byokRes.audio.contentType};base64,${uint8ArrayToBase64(byokRes.audio.bytes)}`;
+              voicedCount++;
+            } else if (byokRes.errors.length > 0 && !firstByokError) {
+              const nonSubreqErrors = byokRes.errors.filter((e) => !e.includes("Too many subrequests"));
+              firstByokError = (nonSubreqErrors.length > 0 ? nonSubreqErrors : byokRes.errors).join("; ");
+            }
+          };
+
+          // Probe Event #0 first: if all configured BYOK providers fail on Event #0, stop immediately
+          // instead of firing 11 more doomed batches and exhausting Worker subrequests!
+          await synthesizeEventWithCloudKey(targetEvents[0]);
+
+          if (voicedCount > 0 && targetEvents.length > 1) {
+            const remaining = targetEvents.slice(1);
+            for (let i = 0; i < remaining.length; i += 3) {
+              const batch = remaining.slice(i, i + 3);
+              await Promise.all(batch.map((ev: any) => synthesizeEventWithCloudKey(ev)));
+            }
           }
         }
 
-        // Fallback to Workers AI for any unvoiced events if language is supported on free tier (en/es)
+        // 4. Fallback to Workers AI (env.AI) for any unvoiced events if language is supported on free tier (en/es)
         if (env.AI && isLanguageSupportedFree(lang)) {
           const routing = resolveFreeTtsModel(lang);
           if (routing) {
@@ -3490,14 +3539,16 @@ export default {
             if (routing.fallbackModel) {
               attempts.push({ model: routing.fallbackModel, provider: "inworld" });
             }
+            const deadFreeModels = new Set<string>();
 
             const unvoicedEvents = targetEvents.filter((ev: any) => ev.text && !ev.audio_url);
-            for (let i = 0; i < unvoicedEvents.length; i += 4) {
-              const batch = unvoicedEvents.slice(i, i + 4);
+            for (let i = 0; i < unvoicedEvents.length; i += 3) {
+              const batch = unvoicedEvents.slice(i, i + 3);
               await Promise.all(
                 batch.map(async (ev: any) => {
                   if (!ev.text) return;
                   for (const attempt of attempts) {
+                    if (deadFreeModels.has(attempt.model)) continue;
                     try {
                       const speaker = getOrAssignFreeSpeaker(
                         ev.character || "narrator",
@@ -3516,21 +3567,13 @@ export default {
                       const sniffed = await normalizeAndSniffAudio(aiOut);
                       if (sniffed.extension !== "wav" && sniffed.byteLength > 0) {
                         const rawBytes = new Uint8Array(sniffed.buffer);
-                        if (shouldUploadToR2 && r2) {
-                          const fileName = `${ev.id}.${sniffed.extension}`;
-                          await r2.put(
-                            `broadcast/${cache_key}/audio/${fileName}`,
-                            rawBytes,
-                            { httpMetadata: { contentType: sniffed.contentType } }
-                          );
-                          ev.audio_url = `/api/broadcast/asset/${encodeURIComponent(cache_key)}/audio/${fileName}`;
-                        } else {
-                          ev.audio_url = `data:${sniffed.contentType};base64,${uint8ArrayToBase64(rawBytes)}`;
-                        }
+                        ev.audio_url = `data:${sniffed.contentType};base64,${uint8ArrayToBase64(rawBytes)}`;
                         voicedCount++;
                         break;
                       }
-                    } catch (_) {}
+                    } catch {
+                      deadFreeModels.add(attempt.model);
+                    }
                   }
                 })
               );
@@ -3538,62 +3581,55 @@ export default {
           }
         }
 
-        if (targetEvents.length > 0 && voicedCount === 0 && userHasByokTtsKey) {
+        if (targetEvents.length > 0 && voicedCount === 0) {
+          if (effectiveTtsMode === "platform_credits" && !isLanguageSupportedFree(lang) && !hasPlatformTtsKey && !useUserByokKeys) {
+            return jsonResponse({
+              cached: false,
+              status: "failed",
+              unsupported_free_language: true,
+              error: getUnsupportedFreeTtsFeedbackMessage(lang),
+              supported_languages: ALL_SUPPORTED_LANGUAGES,
+            }, 200);
+          }
           return jsonResponse({
             cached: false,
             status: "failed",
-            error: lastByokError
-              ? `TTS synthesis using your API key failed (${lastByokError}). Please verify your API key and selected provider on /ai.`
-              : "TTS synthesis using your API key failed to generate audio. Please verify your API key on /ai.",
+            error: firstByokError
+              ? `TTS synthesis failed (${firstByokError}). Please verify your API key, quota, or selected provider on /ai.`
+              : "TTS synthesis failed to generate audio. Please verify your API key on /ai or switch to an available provider.",
           }, 200);
         }
 
-        // Synthesize Scene BGM & Event SFX using user's ElevenLabs API key (stored in scene.bgm_url & ev.sfx_url)
-        if (hasElevenLabsKey && ttsKeys.elevenlabs && inferredScore) {
-          const elKey = ttsKeys.elevenlabs;
+        // 5. Synthesize Scene BGM & up to 2 Event SFX using ElevenLabs API key if active & not circuit-broken
+        if (
+          hasElevenLabsKey &&
+          activeElevenLabsKey &&
+          inferredScore &&
+          !disabledProviders.has("elevenlabs")
+        ) {
+          const elKey = activeElevenLabsKey;
           const scene = script.scenes[0];
-
           const fxTasks: Promise<void>[] = [];
 
-          // 1. Scene Background Music (BGM)
+          // Scene Background Music (BGM)
           fxTasks.push(
             (async () => {
               const bgmRes = await synthesizeElevenLabsMusic(elKey, inferredScore.bgmPrompt, 15);
               if (bgmRes.audio && bgmRes.audio.bytes.byteLength > 0) {
-                if (shouldUploadToR2 && r2 && bgmRes.audio.extension !== "wav") {
-                  const fileName = `bgm_${scene.id}.${bgmRes.audio.extension}`;
-                  await r2.put(
-                    `broadcast/${cache_key}/audio/${fileName}`,
-                    bgmRes.audio.bytes,
-                    { httpMetadata: { contentType: bgmRes.audio.contentType } }
-                  );
-                  scene.bgm_url = `/api/broadcast/asset/${encodeURIComponent(cache_key)}/audio/${fileName}`;
-                } else {
-                  scene.bgm_url = `data:${bgmRes.audio.contentType};base64,${uint8ArrayToBase64(bgmRes.audio.bytes)}`;
-                }
+                scene.bgm_url = `data:${bgmRes.audio.contentType};base64,${uint8ArrayToBase64(bgmRes.audio.bytes)}`;
               }
             })()
           );
 
-          // 2. Event Sound Effects (SFX) — strictly written to ev.sfx_url, never overwriting voice ev.audio_url
-          for (const target of inferredScore.sfxTargets.slice(0, 4)) {
+          // Event Sound Effects (max 2 SFX per batch to conserve subrequests)
+          for (const target of inferredScore.sfxTargets.slice(0, 2)) {
             const ev = targetEvents[target.eventIndex];
             if (!ev) continue;
             fxTasks.push(
               (async () => {
                 const sfxRes = await synthesizeElevenLabsSfx(elKey, target.prompt, target.durationSec);
                 if (sfxRes.audio && sfxRes.audio.bytes.byteLength > 0) {
-                  if (shouldUploadToR2 && r2 && sfxRes.audio.extension !== "wav") {
-                    const fileName = `sfx_${ev.id}.${sfxRes.audio.extension}`;
-                    await r2.put(
-                      `broadcast/${cache_key}/audio/${fileName}`,
-                      sfxRes.audio.bytes,
-                      { httpMetadata: { contentType: sfxRes.audio.contentType } }
-                    );
-                    ev.sfx_url = `/api/broadcast/asset/${encodeURIComponent(cache_key)}/audio/${fileName}`;
-                  } else {
-                    ev.sfx_url = `data:${sfxRes.audio.contentType};base64,${uint8ArrayToBase64(sfxRes.audio.bytes)}`;
-                  }
+                  ev.sfx_url = `data:${sfxRes.audio.contentType};base64,${uint8ArrayToBase64(sfxRes.audio.bytes)}`;
                 }
               })()
             );

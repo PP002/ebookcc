@@ -146,6 +146,7 @@ export interface DirectorEvent {
   sfx_prompt?: string;
   sfx_duration_sec?: number;
   sfx_offset_ms?: number;
+  sfx_url?: string;
   source?: {
     page?: number;
     panel?: number;

@@ -147,6 +147,7 @@ export function BroadcastPlayer({
   });
   const [hasServerApiKeys, setHasServerApiKeys] = useState<boolean>(false);
   const [hasTtsServerKey, setHasTtsServerKey] = useState<boolean>(false);
+  const [hasElevenLabsKey, setHasElevenLabsKey] = useState<boolean>(false);
 
   // State Machine
   const [confirmed, setConfirmed] = useState(false);
@@ -178,6 +179,7 @@ export function BroadcastPlayer({
   const mixerRef = useRef<BroadcastAudioMixer | null>(null);
   const pollingTimerRef = useRef<any>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isStartingRef = useRef<boolean>(false);
 
   // Keep latest parent callbacks in refs so BroadcastAudioMixer is NEVER destroyed/recreated
   // when parent (Read.tsx) re-renders (e.g. when turning off subtitles and highlighting text).
@@ -285,6 +287,7 @@ export function BroadcastPlayer({
           }
           if (data.maskedKeys && typeof data.maskedKeys === "object") {
             setHasServerApiKeys(Object.keys(data.maskedKeys).length > 0);
+            setHasElevenLabsKey(Boolean(data.maskedKeys.elevenlabs));
             setHasTtsServerKey(
               Boolean(
                 data.maskedKeys.elevenlabs ||
@@ -329,6 +332,15 @@ export function BroadcastPlayer({
       setShowAuthDialog(true);
       return;
     }
+    if (isStartingRef.current) return;
+    isStartingRef.current = true;
+
+    if (pollingTimerRef.current) {
+      clearTimeout(pollingTimerRef.current);
+      pollingTimerRef.current = null;
+    }
+    mixerRef.current?.stop();
+    setIsPlaying(false);
 
     setConfirmed(true);
     setJobStatus("extracting");
@@ -422,6 +434,7 @@ export function BroadcastPlayer({
       let latestMainMode = aiMainMode;
       let latestFeatureSettings = aiFeatureSettings;
       let latestHasTtsKey = hasAnyTtsKey;
+      let latestHasElevenLabsKey = hasElevenLabsKey;
       if (user?.uid) {
         try {
           const settingsRes = await fetch(`${getApiUrl()}/api/ai/user-settings`, {
@@ -439,6 +452,8 @@ export function BroadcastPlayer({
             }
             if (uData?.maskedKeys && typeof uData.maskedKeys === "object") {
               setHasServerApiKeys(Object.keys(uData.maskedKeys).length > 0);
+              latestHasElevenLabsKey = Boolean(uData.maskedKeys.elevenlabs);
+              setHasElevenLabsKey(latestHasElevenLabsKey);
               const foundTtsKey = Boolean(
                 uData.maskedKeys.elevenlabs ||
                   uData.maskedKeys.cartesia ||
@@ -459,6 +474,7 @@ export function BroadcastPlayer({
       const effectiveTtsOwnKey =
         latestHasTtsKey && (effectiveTtsMode === "own_key" || !effectiveUsingPlatformCredits);
       const effectiveWorkersAiFallback = !effectiveUsingPlatformCredits && !effectiveTtsOwnKey;
+      const expectsMusicSfx = effectiveUsingPlatformCredits || latestHasElevenLabsKey;
 
       // If using free Cloudflare Workers AI fallback, verify language support (English & Spanish only)
       const sampleTextForLang =
@@ -488,8 +504,8 @@ export function BroadcastPlayer({
           : "Checking local audio drama cache..."
       );
 
-      // 0. Check local browser cache first
-      const localCachedScript = loadLocalBroadcastScript(cacheKey);
+      // 0. Check local browser cache first (bypass stale silent scripts if user now has ElevenLabs / paid Music & SFX)
+      const localCachedScript = loadLocalBroadcastScript(cacheKey, expectsMusicSfx);
       if (localCachedScript) {
         const cleanLocalScript = sanitizeScriptPlainText(localCachedScript);
         setScript(cleanLocalScript);
@@ -564,6 +580,8 @@ export function BroadcastPlayer({
       console.error("[Broadcast] Extraction/Start Error:", err);
       setJobStatus("failed");
       setErrorMessage(err.message || "Failed to initialize audio drama broadcast");
+    } finally {
+      isStartingRef.current = false;
     }
   };
 
@@ -572,7 +590,10 @@ export function BroadcastPlayer({
    */
   const LOCAL_BROADCAST_PREFIX = "ebookcc_local_broadcast_";
 
-  const loadLocalBroadcastScript = (cacheKey: string): DirectorScript | null => {
+  const loadLocalBroadcastScript = (
+    cacheKey: string,
+    expectsMusicSfx = false
+  ): DirectorScript | null => {
     try {
       const raw = localStorage.getItem(`${LOCAL_BROADCAST_PREFIX}${cacheKey}`);
       if (!raw) return null;
@@ -588,7 +609,11 @@ export function BroadcastPlayer({
         allEvents[0].text.trim().endsWith("The narrative begins.");
       const combinedText = allEvents.map((ev) => ev.text || "").join("\n");
       const isTocScript = isTableOfContentsOrFrontMatter(combinedText);
-      if (hasWav || isStub || isTocScript) {
+      const missingMusicSfx =
+        expectsMusicSfx &&
+        (parsed.music_sfx_enabled === false ||
+          !(parsed.scenes || []).some((sc) => Boolean(sc.bgm_url)));
+      if (hasWav || isStub || isTocScript || missingMusicSfx) {
         localStorage.removeItem(`${LOCAL_BROADCAST_PREFIX}${cacheKey}`);
         return null;
       }
@@ -645,11 +670,15 @@ export function BroadcastPlayer({
    * Polls asynchronous job status until ready
    */
   const pollJobProgress = (jobId: string, cacheKey?: string, isPlatformCreditsPlan?: boolean) => {
+    if (pollingTimerRef.current) {
+      clearTimeout(pollingTimerRef.current);
+      pollingTimerRef.current = null;
+    }
     let attempts = 0;
     const poll = async () => {
       attempts++;
       try {
-        const res = await fetch(`/api/broadcast/job/${jobId}`);
+        const res = await fetch(`${getApiUrl()}/api/broadcast/job/${jobId}`);
         if (res.ok) {
           const job: BroadcastJobRecord = await res.json();
           setJobStatus(job.status);

@@ -20,7 +20,13 @@ import {
   getWorkerUserAiSnapshot,
   resolveWorkerUserIdFromRequest,
 } from "./lib/workerAiSettings";
-import { synthesizeByokTts, hasAnyByokTtsKey } from "./lib/byokTts";
+import {
+  synthesizeByokTts,
+  hasAnyByokTtsKey,
+  synthesizeElevenLabsMusic,
+  synthesizeElevenLabsSfx,
+  inferSceneMusicAndSfxCues,
+} from "./lib/byokTts";
 
 export interface R2HttpMetadata {
   contentType?: string;
@@ -3220,10 +3226,13 @@ export default {
           }, 200);
         }
 
+        const hasElevenLabsKey = Boolean(ttsKeys.elevenlabs && ttsKeys.elevenlabs.trim().length > 3);
+        const musicSfxEnabled = hasElevenLabsKey || shouldUploadToR2;
+
         const r2 = getR2Bucket(env);
         const scriptKey = `broadcast/${cache_key}/script.json`;
 
-        // 1. Check R2 shared cache (reject if it contains legacy .wav URLs or 1-line synthetic stub)
+        // 1. Check R2 shared cache (reject legacy .wav, 1-line stubs, or silent free-tier scripts when user now has ElevenLabs key)
         if (r2) {
           const cachedObj = await r2.get(scriptKey);
           if (cachedObj) {
@@ -3236,7 +3245,11 @@ export default {
               allCachedEvents.length === 1 &&
               typeof allCachedEvents[0]?.text === "string" &&
               allCachedEvents[0].text.trim().endsWith("The narrative begins.");
-            if (cachedScript && !hasWav && !isPlaceholderStub) {
+            const missingExpectedMusicSfx =
+              musicSfxEnabled &&
+              (cachedScript?.music_sfx_enabled === false ||
+                !(cachedScript?.scenes || []).some((sc: any) => Boolean(sc.bgm_url)));
+            if (cachedScript && !hasWav && !isPlaceholderStub && !missingExpectedMusicSfx) {
               return jsonResponse({
                 cached: true,
                 status: "ready",
@@ -3360,14 +3373,30 @@ export default {
           }
         }
 
-        // Free tier: Music & SFX are not provided free of charge
+        const sceneEvents = events.slice(0, 24);
+        const inferredScore = musicSfxEnabled
+          ? inferSceneMusicAndSfxCues(sceneEvents, title || extraction.title || "")
+          : null;
+
+        if (inferredScore) {
+          for (const target of inferredScore.sfxTargets) {
+            const targetEv = sceneEvents[target.eventIndex];
+            if (targetEv) {
+              targetEv.sfx_prompt = target.prompt;
+              targetEv.sfx_duration_sec = target.durationSec;
+              targetEv.sfx_offset_ms = 120;
+            }
+          }
+        }
+
+        // Music & SFX enabled for Own-Key (ElevenLabs) and Platform Credits; disabled on Free tier
         const script: any = {
           book_id: title || extraction.title || "Audio Drama",
           cache_key,
           chapter_id: extraction.chapterId,
           language: lang,
           pipeline_version: "v1.0.0",
-          music_sfx_enabled: false,
+          music_sfx_enabled: musicSfxEnabled,
           characters: [
             {
               id: "narrator",
@@ -3400,11 +3429,11 @@ export default {
             {
               id: "s1",
               setting: "Story Scene",
-              mood: "calm",
+              mood: inferredScore?.mood || "calm",
               scene_summary: "Audio drama sequence.",
-              bgm_prompt: "",
-              bgm_loop: false,
-              events: events.slice(0, 24),
+              bgm_prompt: inferredScore?.bgmPrompt || "",
+              bgm_loop: musicSfxEnabled,
+              events: sceneEvents,
             },
           ],
           created_at: Date.now(),
@@ -3517,6 +3546,60 @@ export default {
               ? `TTS synthesis using your API key failed (${lastByokError}). Please verify your API key and selected provider on /ai.`
               : "TTS synthesis using your API key failed to generate audio. Please verify your API key on /ai.",
           }, 200);
+        }
+
+        // Synthesize Scene BGM & Event SFX using user's ElevenLabs API key (stored in scene.bgm_url & ev.sfx_url)
+        if (hasElevenLabsKey && ttsKeys.elevenlabs && inferredScore) {
+          const elKey = ttsKeys.elevenlabs;
+          const scene = script.scenes[0];
+
+          const fxTasks: Promise<void>[] = [];
+
+          // 1. Scene Background Music (BGM)
+          fxTasks.push(
+            (async () => {
+              const bgmRes = await synthesizeElevenLabsMusic(elKey, inferredScore.bgmPrompt, 15);
+              if (bgmRes.audio && bgmRes.audio.bytes.byteLength > 0) {
+                if (shouldUploadToR2 && r2 && bgmRes.audio.extension !== "wav") {
+                  const fileName = `bgm_${scene.id}.${bgmRes.audio.extension}`;
+                  await r2.put(
+                    `broadcast/${cache_key}/audio/${fileName}`,
+                    bgmRes.audio.bytes,
+                    { httpMetadata: { contentType: bgmRes.audio.contentType } }
+                  );
+                  scene.bgm_url = `/api/broadcast/asset/${encodeURIComponent(cache_key)}/audio/${fileName}`;
+                } else {
+                  scene.bgm_url = `data:${bgmRes.audio.contentType};base64,${uint8ArrayToBase64(bgmRes.audio.bytes)}`;
+                }
+              }
+            })()
+          );
+
+          // 2. Event Sound Effects (SFX) — strictly written to ev.sfx_url, never overwriting voice ev.audio_url
+          for (const target of inferredScore.sfxTargets.slice(0, 4)) {
+            const ev = targetEvents[target.eventIndex];
+            if (!ev) continue;
+            fxTasks.push(
+              (async () => {
+                const sfxRes = await synthesizeElevenLabsSfx(elKey, target.prompt, target.durationSec);
+                if (sfxRes.audio && sfxRes.audio.bytes.byteLength > 0) {
+                  if (shouldUploadToR2 && r2 && sfxRes.audio.extension !== "wav") {
+                    const fileName = `sfx_${ev.id}.${sfxRes.audio.extension}`;
+                    await r2.put(
+                      `broadcast/${cache_key}/audio/${fileName}`,
+                      sfxRes.audio.bytes,
+                      { httpMetadata: { contentType: sfxRes.audio.contentType } }
+                    );
+                    ev.sfx_url = `/api/broadcast/asset/${encodeURIComponent(cache_key)}/audio/${fileName}`;
+                  } else {
+                    ev.sfx_url = `data:${sfxRes.audio.contentType};base64,${uint8ArrayToBase64(sfxRes.audio.bytes)}`;
+                  }
+                }
+              })()
+            );
+          }
+
+          await Promise.all(fxTasks);
         }
 
         if (shouldUploadToR2 && r2) {

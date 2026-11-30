@@ -495,3 +495,313 @@ export function hasAnyByokTtsKey(keys: ByokTtsKeys): boolean {
       (keys.google && keys.google.trim().length > 3)
   );
 }
+
+/**
+ * Generates a Sound Effect (SFX) MP3 using the official ElevenLabs Sound Generation API.
+ * Hardcoded official HTTPS endpoint; API key is passed exclusively via xi-api-key header.
+ */
+export async function synthesizeElevenLabsSfx(
+  apiKey: string,
+  prompt: string,
+  durationSec = 2.5
+): Promise<{ audio?: ByokTtsResult; error?: string }> {
+  const cleanPrompt = String(prompt || "").trim().slice(0, 400);
+  if (!cleanPrompt) return { error: "Empty SFX prompt" };
+
+  const clampedDuration = Math.max(0.5, Math.min(12.0, Number(durationSec) || 2.5));
+
+  try {
+    const res = await fetch("https://api.elevenlabs.io/v1/sound-generation", {
+      method: "POST",
+      signal: AbortSignal.timeout(22000),
+      headers: {
+        "Content-Type": "application/json",
+        "xi-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        text: cleanPrompt,
+        duration_seconds: clampedDuration,
+        prompt_influence: 0.35,
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody: any = await res.json().catch(() => ({}));
+      return {
+        error: `ElevenLabs SFX: ${errBody?.detail?.message || errBody?.message || `HTTP ${res.status}`}`,
+      };
+    }
+
+    const ab = await res.arrayBuffer();
+    const sniffed = await normalizeAndSniffAudio(ab);
+    if (sniffed.byteLength > 0 && sniffed.extension !== "wav") {
+      return {
+        audio: {
+          bytes: new Uint8Array(sniffed.buffer),
+          contentType: sniffed.contentType,
+          extension: sniffed.extension,
+          provider: "elevenlabs_sfx",
+        },
+      };
+    }
+    return { error: "ElevenLabs SFX returned empty or unsupported audio." };
+  } catch (e: any) {
+    return { error: `ElevenLabs SFX: ${e?.message || "Network error"}` };
+  }
+}
+
+/**
+ * Generates atmospheric instrumental Background Music (BGM) using ElevenLabs:
+ * 1. Tries ElevenLabs Music API (/v1/music) first.
+ * 2. Falls back to ElevenLabs Sound Generation (/v1/sound-generation) with an instrumental
+ *    cinematic score prompt so all ElevenLabs account tiers get real generated BGM.
+ */
+export async function synthesizeElevenLabsMusic(
+  apiKey: string,
+  prompt: string,
+  durationSec = 18
+): Promise<{ audio?: ByokTtsResult; error?: string }> {
+  const cleanPrompt = String(prompt || "").trim().slice(0, 400);
+  if (!cleanPrompt) return { error: "Empty music prompt" };
+
+  const musicLengthMs = Math.max(10000, Math.min(30000, Math.round((Number(durationSec) || 18) * 1000)));
+  let musicErr = "";
+
+  // 1. Try ElevenLabs Music API
+  try {
+    const res = await fetch(
+      "https://api.elevenlabs.io/v1/music?output_format=mp3_44100_128",
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(30000),
+        headers: {
+          "Content-Type": "application/json",
+          "xi-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          prompt: `Instrumental background score only, no vocals or speech: ${cleanPrompt}`,
+          music_length_ms: musicLengthMs,
+        }),
+      }
+    );
+
+    if (res.ok) {
+      const ab = await res.arrayBuffer();
+      const sniffed = await normalizeAndSniffAudio(ab);
+      if (sniffed.byteLength > 0 && sniffed.extension !== "wav") {
+        return {
+          audio: {
+            bytes: new Uint8Array(sniffed.buffer),
+            contentType: sniffed.contentType,
+            extension: sniffed.extension,
+            provider: "elevenlabs_music",
+          },
+        };
+      }
+    } else {
+      const errBody: any = await res.json().catch(() => ({}));
+      musicErr = errBody?.detail?.message || errBody?.message || `HTTP ${res.status}`;
+    }
+  } catch (e: any) {
+    musicErr = e?.message || "Network error";
+  }
+
+  // 2. Fallback: ElevenLabs Sound Generation API (available across all ElevenLabs tiers)
+  try {
+    const fallbackDuration = Math.max(8, Math.min(20, Number(durationSec) || 15));
+    const res = await fetch("https://api.elevenlabs.io/v1/sound-generation", {
+      method: "POST",
+      signal: AbortSignal.timeout(25000),
+      headers: {
+        "Content-Type": "application/json",
+        "xi-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        text: `Gentle cinematic instrumental background music underscore, no vocals, smooth atmospheric loop: ${cleanPrompt}`,
+        duration_seconds: fallbackDuration,
+        prompt_influence: 0.4,
+      }),
+    });
+
+    if (res.ok) {
+      const ab = await res.arrayBuffer();
+      const sniffed = await normalizeAndSniffAudio(ab);
+      if (sniffed.byteLength > 0 && sniffed.extension !== "wav") {
+        return {
+          audio: {
+            bytes: new Uint8Array(sniffed.buffer),
+            contentType: sniffed.contentType,
+            extension: sniffed.extension,
+            provider: "elevenlabs_sound_music",
+          },
+        };
+      }
+    } else {
+      const errBody: any = await res.json().catch(() => ({}));
+      const sfxErr = errBody?.detail?.message || errBody?.message || `HTTP ${res.status}`;
+      return { error: `ElevenLabs Music: ${musicErr || sfxErr}` };
+    }
+  } catch (e: any) {
+    return { error: `ElevenLabs Music: ${musicErr || e?.message || "Network error"}` };
+  }
+
+  return { error: `ElevenLabs Music: ${musicErr || "Failed to generate background music"}` };
+}
+
+interface SfxRule {
+  pattern: RegExp;
+  prompt: string;
+  durationSec: number;
+}
+
+const MULTILINGUAL_SFX_RULES: SfxRule[] = [
+  {
+    pattern: /\b(thunder|storm|lightning|orage|tonnerre|tormenta|trueno|donner|gewitter)\b|雷|暴风|嵐/i,
+    prompt: "distant rolling thunder rumble with light rain",
+    durationSec: 3.0,
+  },
+  {
+    pattern: /\b(rain|raining|pluie|lluvia|regen)\b|雨/i,
+    prompt: "gentle steady rainfall outside a window",
+    durationSec: 3.0,
+  },
+  {
+    pattern: /\b(door|knock|creak|slam|porte|frapper|puerta|golpe|tür)\b|门|敲门|扉/i,
+    prompt: "wooden door creaking open and closing softly",
+    durationSec: 2.2,
+  },
+  {
+    pattern: /\b(footsteps|walked|walking|ran|running|steps|pas|marcher|pasos|schritte)\b|脚步|走|足音/i,
+    prompt: "soft footsteps walking across wooden floor",
+    durationSec: 2.5,
+  },
+  {
+    pattern: /\b(wind|breeze|howl|vent|viento|brisa)\b|风|風/i,
+    prompt: "soft atmospheric wind blowing through trees",
+    durationSec: 3.0,
+  },
+  {
+    pattern: /\b(fire|flame|hearth|fireplace|feu|fuego|feuer)\b|火|壁炉|炎/i,
+    prompt: "warm crackling fireplace embers",
+    durationSec: 3.0,
+  },
+  {
+    pattern: /\b(sea|ocean|wave|waves|river|water|mer|vague|mar|ola|agua|wasser)\b|海|浪|河|水/i,
+    prompt: "gentle ocean waves lapping against the shore",
+    durationSec: 3.0,
+  },
+  {
+    pattern: /\b(sword|blade|clash|battle|fight|épée|espada|schwert)\b|剑|刀|剣/i,
+    prompt: "sharp metallic sword draw and steel shimmer",
+    durationSec: 1.8,
+  },
+  {
+    pattern: /\b(explosion|boom|crash|smash|bang|éclat|explosión|knall)\b|爆炸|轰|撞击/i,
+    prompt: "dramatic muffled impact crash and debris",
+    durationSec: 2.2,
+  },
+  {
+    pattern: /\b(bell|clock|chime|cloche|horloge|campana|reloj|glocke|uhr)\b|钟|铃|鐘/i,
+    prompt: "warm resonant antique clock chime",
+    durationSec: 2.5,
+  },
+  {
+    pattern: /\b(horse|carriage|hooves|cheval|calèche|caballo|pferd)\b|马|车厢|馬/i,
+    prompt: "horse hooves and wooden carriage rolling on cobblestones",
+    durationSec: 3.0,
+  },
+  {
+    pattern: /\b(bird|forest|woods|trees|oiseau|forêt|bosque|pájaro|wald)\b|森林|鸟|森/i,
+    prompt: "peaceful forest ambience with gentle birdsong",
+    durationSec: 3.0,
+  },
+  {
+    pattern: /\b(crowd|tavern|street|market|foule|rue|multitud|calle)\b|人群|街道|酒馆/i,
+    prompt: "distant soft murmur of a lively town street",
+    durationSec: 3.0,
+  },
+  {
+    pattern: /\b(heart|heartbeat|breath|gasp|coeur|corazón|herz)\b|心跳|喘息/i,
+    prompt: "tense low double heartbeat pulse",
+    durationSec: 2.0,
+  },
+];
+
+/**
+ * Infers a fitting scene mood, instrumental BGM prompt, and contextual SFX cues
+ * from the scene's text so Own-Key / Paid broadcasts always have rich scoring.
+ */
+export function inferSceneMusicAndSfxCues(
+  events: Array<{ id?: string; type?: string; text?: string | null; sfx_prompt?: string; sfx_duration_sec?: number; sfx_offset_ms?: number }>,
+  title = ""
+): {
+  mood: string;
+  bgmPrompt: string;
+  sfxTargets: Array<{ eventIndex: number; prompt: string; durationSec: number }>;
+} {
+  const combined = `${title} ${events.map((e) => e.text || "").join(" ")}`.toLowerCase();
+
+  let mood = "calm";
+  let bgmPrompt = "warm cinematic acoustic piano and soft strings underscore, gentle storytelling atmosphere";
+
+  if (/\b(dark|night|shadow|mystery|secret|ghost|whisper|nuit|ombre|mystère|noche|sombra|misterio|nacht|schatten)\b|夜|暗|秘密|谜/i.test(combined)) {
+    mood = "mystery";
+    bgmPrompt = "mysterious atmospheric cello and soft piano underscore, intriguing nocturnal cinema mood";
+  } else if (/\b(battle|fight|sword|run|chase|danger|attack|war|combat|guerre|batalla|peligro|kampf|krieg)\b|战|危险|攻击|追/i.test(combined)) {
+    mood = "action";
+    bgmPrompt = "tense rhythmic orchestral strings and subtle percussion underscore, cinematic adventure drama";
+  } else if (/\b(tear|cry|death|lost|grief|sorrow|alone|pleur|mort|triste|dolor|trauer|tod)\b|泪|哭|悲伤|离别/i.test(combined)) {
+    mood = "dramatic";
+    bgmPrompt = "emotional slow solo violin and warm piano underscore, poignant literary drama";
+  }
+
+  const sfxTargets: Array<{ eventIndex: number; prompt: string; durationSec: number }> = [];
+  const usedPrompts = new Set<string>();
+  const maxSfx = 4;
+
+  for (let i = 0; i < events.length && sfxTargets.length < maxSfx; i++) {
+    const ev = events[i];
+    if (ev.sfx_prompt && ev.sfx_prompt.trim()) {
+      sfxTargets.push({
+        eventIndex: i,
+        prompt: ev.sfx_prompt.trim(),
+        durationSec: ev.sfx_duration_sec || 2.5,
+      });
+      usedPrompts.add(ev.sfx_prompt.trim().toLowerCase());
+      continue;
+    }
+
+    const txt = String(ev.text || "");
+    if (!txt) continue;
+
+    for (const rule of MULTILINGUAL_SFX_RULES) {
+      if (rule.pattern.test(txt) && !usedPrompts.has(rule.prompt)) {
+        usedPrompts.add(rule.prompt);
+        sfxTargets.push({
+          eventIndex: i,
+          prompt: rule.prompt,
+          durationSec: rule.durationSec,
+        });
+        break;
+      }
+    }
+  }
+
+  // Always include at least one subtle opening atmospheric foley cue if no keyword matched
+  if (sfxTargets.length === 0 && events.length > 0) {
+    const openingCue =
+      mood === "mystery"
+        ? "soft mysterious nocturnal breeze and distant creak"
+        : mood === "action"
+        ? "subtle cinematic whoosh and tense drum swell"
+        : "gentle crisp book page turn and warm quiet room ambience";
+    sfxTargets.push({
+      eventIndex: 0,
+      prompt: openingCue,
+      durationSec: 2.2,
+    });
+  }
+
+  return { mood, bgmPrompt, sfxTargets };
+}
+

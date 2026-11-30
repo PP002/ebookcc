@@ -48,7 +48,12 @@ import {
 } from "../lib/broadcastTtsRouting";
 import { reserveJobFunds, settleJobFunds, getOrCreateWallet } from "./serverBilling";
 import { getUserDecryptedKey, getUserAiSettingsSummary } from "./serverAiSettings";
-import { synthesizeByokTts } from "../lib/byokTts";
+import {
+  synthesizeByokTts,
+  synthesizeElevenLabsMusic,
+  synthesizeElevenLabsSfx,
+  inferSceneMusicAndSfxCues,
+} from "../lib/byokTts";
 
 // In-memory active jobs map (synced with R2)
 const activeJobs = new Map<string, BroadcastJobRecord>();
@@ -1211,30 +1216,38 @@ export function setupBroadcastRoutes(
             error: getUnsupportedFreeTtsFeedbackMessage(cachedLang),
           });
         }
-        console.log(`[Broadcast Cache HIT] Reusing cached broadcast for key: ${cache_key}`);
         const isMusicPaid = plan.stageMode.music === "platform_credits" || plan.stageMode.music === "own_key";
         const isSfxPaid = plan.stageMode.sfx === "platform_credits" || plan.stageMode.sfx === "own_key";
-        const returnedScript: DirectorScript = {
-          ...cached,
-          music_sfx_enabled: isMusicPaid || isSfxPaid,
-          scenes: (cached.scenes || []).map((sc) => ({
-            ...sc,
-            bgm_url: isMusicPaid ? sc.bgm_url : undefined,
-            bgm_prompt: isMusicPaid ? sc.bgm_prompt : undefined,
-            events: (sc.events || [])
-              .filter((ev) => isSfxPaid || ev.type !== "sfx")
-              .map((ev) => ({
-                ...ev,
-                sfx_prompt: isSfxPaid ? ev.sfx_prompt : undefined,
-              })),
-          })),
-        };
-        return res.json({
-          cached: true,
-          status: "ready",
-          progress: 100,
-          script: returnedScript,
-        });
+        const cachedHasBgm = (cached.scenes || []).some((sc) => Boolean(sc.bgm_url));
+        const shouldRegenerateForMusicSfx =
+          (isMusicPaid || isSfxPaid) &&
+          (cached.music_sfx_enabled === false || (isMusicPaid && !cachedHasBgm && Boolean(plan.keys.elevenlabs)));
+
+        if (!shouldRegenerateForMusicSfx) {
+          console.log(`[Broadcast Cache HIT] Reusing cached broadcast for key: ${cache_key}`);
+          const returnedScript: DirectorScript = {
+            ...cached,
+            music_sfx_enabled: isMusicPaid || isSfxPaid,
+            scenes: (cached.scenes || []).map((sc) => ({
+              ...sc,
+              bgm_url: isMusicPaid ? sc.bgm_url : undefined,
+              bgm_prompt: isMusicPaid ? sc.bgm_prompt : undefined,
+              events: (sc.events || [])
+                .filter((ev) => isSfxPaid || ev.type !== "sfx")
+                .map((ev) => ({
+                  ...ev,
+                  sfx_prompt: isSfxPaid ? ev.sfx_prompt : undefined,
+                  sfx_url: isSfxPaid ? ev.sfx_url : undefined,
+                })),
+            })),
+          };
+          return res.json({
+            cached: true,
+            status: "ready",
+            progress: 100,
+            script: returnedScript,
+          });
+        }
       }
 
       console.log(
@@ -1593,35 +1606,55 @@ export function setupBroadcastRoutes(
         });
       }
 
+      if (isMusicPaid && type === "bgm" && plan.keys.elevenlabs && prompt) {
+        const musicRes = await synthesizeElevenLabsMusic(plan.keys.elevenlabs, prompt, duration_sec || 18);
+        if (musicRes.audio && musicRes.audio.bytes.byteLength > 0) {
+          const bgmFileName = `bgm_${Math.random().toString(36).slice(2, 9)}.${musicRes.audio.extension}`;
+          const localBgmPath = path.join(BROADCAST_CACHE_DIR, "fx", bgmFileName);
+          fs.mkdirSync(path.dirname(localBgmPath), { recursive: true });
+          fs.writeFileSync(localBgmPath, Buffer.from(musicRes.audio.bytes));
+          return res.json({
+            url: `/api/broadcast/asset/fx/${bgmFileName}`,
+            synth_type: "generated_bgm",
+          });
+        }
+      }
+
       if (isSfxPaid && type === "sfx" && models.sfx !== null && prompt) {
         try {
-          const sfxUrl = plan.keys.elevenlabs
-            ? "https://api.elevenlabs.io/v1/sound-effects"
-            : getCloudflareGatewayUrl("elevenlabs", "/v1/sound-effects").url;
-          const headers: Record<string, string> = {
-            "Content-Type": "application/json",
-          };
           if (plan.keys.elevenlabs) {
-            headers["xi-api-key"] = plan.keys.elevenlabs;
-          }
-          const sfxRes = await fetch(sfxUrl, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              text: prompt,
-              duration_seconds: duration_sec || 2.0,
-            }),
-          });
-          if (sfxRes.ok) {
-            const sfxBuf = await sfxRes.arrayBuffer();
-            const sfxFileName = `sfx_${Math.random().toString(36).slice(2, 9)}.mp3`;
-            const localSfxPath = path.join(BROADCAST_CACHE_DIR, "fx", sfxFileName);
-            fs.mkdirSync(path.dirname(localSfxPath), { recursive: true });
-            fs.writeFileSync(localSfxPath, Buffer.from(sfxBuf));
-            return res.json({
-              url: `/api/broadcast/asset/fx/${sfxFileName}`,
-              synth_type: "generated_sfx",
+            const sfxRes = await synthesizeElevenLabsSfx(plan.keys.elevenlabs, prompt, duration_sec || 2.5);
+            if (sfxRes.audio && sfxRes.audio.bytes.byteLength > 0) {
+              const sfxFileName = `sfx_${Math.random().toString(36).slice(2, 9)}.${sfxRes.audio.extension}`;
+              const localSfxPath = path.join(BROADCAST_CACHE_DIR, "fx", sfxFileName);
+              fs.mkdirSync(path.dirname(localSfxPath), { recursive: true });
+              fs.writeFileSync(localSfxPath, Buffer.from(sfxRes.audio.bytes));
+              return res.json({
+                url: `/api/broadcast/asset/fx/${sfxFileName}`,
+                synth_type: "generated_sfx",
+              });
+            }
+          } else {
+            const sfxUrl = getCloudflareGatewayUrl("elevenlabs", "/v1/sound-generation").url;
+            const sfxRes = await fetch(sfxUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                text: prompt,
+                duration_seconds: duration_sec || 2.0,
+              }),
             });
+            if (sfxRes.ok) {
+              const sfxBuf = await sfxRes.arrayBuffer();
+              const sfxFileName = `sfx_${Math.random().toString(36).slice(2, 9)}.mp3`;
+              const localSfxPath = path.join(BROADCAST_CACHE_DIR, "fx", sfxFileName);
+              fs.mkdirSync(path.dirname(localSfxPath), { recursive: true });
+              fs.writeFileSync(localSfxPath, Buffer.from(sfxBuf));
+              return res.json({
+                url: `/api/broadcast/asset/fx/${sfxFileName}`,
+                synth_type: "generated_sfx",
+              });
+            }
           }
         } catch (sfxErr: any) {
           console.warn("[Broadcast Audio-FX] ElevenLabs SFX call notice, using CC0 library:", sfxErr.message);
@@ -1936,34 +1969,134 @@ export function setupBroadcastRoutes(
         job.status_text = "Composing music cues and sound effects...";
 
         const manifest = loadCc0Manifest();
+        const persistFxAsset = async (
+          fileName: string,
+          bytes: Uint8Array,
+          contentType: string
+        ): Promise<string> => {
+          const localPath = path.join(BROADCAST_CACHE_DIR, job.cache_key, "audio", fileName);
+          if (!fs.existsSync(localPath)) {
+            fs.mkdirSync(path.dirname(localPath), { recursive: true });
+            fs.writeFileSync(localPath, Buffer.from(bytes));
+            const { s3, bucket, isConfigured } = getR2ClientAndBucket(req);
+            if (plan.isPaidPlatformRun && isConfigured && s3) {
+              safeS3Send(
+                s3,
+                new PutObjectCommand({
+                  Bucket: bucket,
+                  Key: `broadcast/${job.cache_key}/audio/${fileName}`,
+                  Body: Buffer.from(bytes),
+                  ContentType: contentType,
+                }),
+                10000
+              ).catch(() => {});
+            }
+          }
+          return `/api/broadcast/asset/${encodeURIComponent(job.cache_key)}/audio/${fileName}`;
+        };
+
         for (const scene of script.scenes) {
-          if (isMusicPaid && scene.bgm_prompt) {
-            const pLower = scene.bgm_prompt.toLowerCase();
-            const match = manifest.bgm.find((item) =>
-              item.tags.some((tag: string) => pLower.includes(tag))
-            );
-            if (match) scene.bgm_url = match.url;
-          } else if (!isMusicPaid) {
+          const inferred = inferSceneMusicAndSfxCues(scene.events || [], job.title || "");
+
+          if (isMusicPaid) {
+            if (!scene.bgm_prompt || !scene.bgm_prompt.trim()) {
+              scene.bgm_prompt = inferred.bgmPrompt;
+            }
+            if (!scene.mood) {
+              scene.mood = inferred.mood;
+            }
+            scene.bgm_loop = true;
+
+            // Primary: Generate real ElevenLabs BGM when user or platform ElevenLabs key is available
+            if (plan.keys.elevenlabs && !scene.bgm_url) {
+              const musicRes = await synthesizeElevenLabsMusic(plan.keys.elevenlabs, scene.bgm_prompt, 16);
+              if (musicRes.audio && musicRes.audio.bytes.byteLength > 0) {
+                scene.bgm_url = await persistFxAsset(
+                  `bgm_${scene.id}.${musicRes.audio.extension}`,
+                  musicRes.audio.bytes,
+                  musicRes.audio.contentType
+                );
+              }
+            }
+
+            // Secondary fallback: CC0 manifest match
+            if (!scene.bgm_url && scene.bgm_prompt) {
+              const pLower = scene.bgm_prompt.toLowerCase();
+              const match = manifest.bgm.find((item) =>
+                item.tags.some((tag: string) => pLower.includes(tag))
+              );
+              if (match) scene.bgm_url = match.url;
+            }
+          } else {
             scene.bgm_url = undefined;
             scene.bgm_prompt = undefined;
           }
 
           if (isSfxPaid) {
-            for (const ev of scene.events) {
-              if (ev.type === "sfx" || ev.sfx_prompt) {
-                const sfxP = (ev.sfx_prompt || "").toLowerCase();
-                const match = manifest.sfx.find((item) =>
-                  item.tags.some((tag: string) => sfxP.includes(tag))
-                );
-                if (match) ev.audio_url = match.url;
+            // Ensure scene has contextual SFX cues if Director omitted them
+            const existingSfxEvents = (scene.events || []).filter(
+              (ev) => ev.type === "sfx" || Boolean(ev.sfx_prompt && ev.sfx_prompt.trim())
+            );
+            if (existingSfxEvents.length === 0) {
+              for (const target of inferred.sfxTargets) {
+                const ev = scene.events[target.eventIndex];
+                if (ev) {
+                  ev.sfx_prompt = target.prompt;
+                  ev.sfx_duration_sec = target.durationSec;
+                  ev.sfx_offset_ms = 120;
+                }
               }
             }
+
+            const sfxCandidates = (scene.events || [])
+              .filter((ev) => ev.type === "sfx" || Boolean(ev.sfx_prompt && ev.sfx_prompt.trim()))
+              .slice(0, 4);
+
+            await Promise.all(
+              sfxCandidates.map(async (ev) => {
+                const prompt = (ev.sfx_prompt || "").trim();
+                if (!prompt) return;
+
+                let sfxAssetUrl: string | undefined;
+                if (plan.keys.elevenlabs) {
+                  const sfxRes = await synthesizeElevenLabsSfx(
+                    plan.keys.elevenlabs,
+                    prompt,
+                    ev.sfx_duration_sec || 2.5
+                  );
+                  if (sfxRes.audio && sfxRes.audio.bytes.byteLength > 0) {
+                    sfxAssetUrl = await persistFxAsset(
+                      `sfx_${scene.id}_${ev.id}.${sfxRes.audio.extension}`,
+                      sfxRes.audio.bytes,
+                      sfxRes.audio.contentType
+                    );
+                  }
+                }
+
+                if (!sfxAssetUrl) {
+                  const sfxP = prompt.toLowerCase();
+                  const match = manifest.sfx.find((item) =>
+                    item.tags.some((tag: string) => sfxP.includes(tag))
+                  );
+                  if (match) sfxAssetUrl = match.url;
+                }
+
+                if (sfxAssetUrl) {
+                  // Store in ev.sfx_url; ONLY set ev.audio_url for standalone SFX events so voice clips are NEVER overwritten!
+                  ev.sfx_url = sfxAssetUrl;
+                  if (ev.type === "sfx") {
+                    ev.audio_url = sfxAssetUrl;
+                  }
+                }
+              })
+            );
           } else {
             scene.events = scene.events
               .filter((ev) => ev.type !== "sfx")
               .map((ev) => ({
                 ...ev,
                 sfx_prompt: undefined,
+                sfx_url: undefined,
               }));
           }
         }
@@ -1977,6 +2110,7 @@ export function setupBroadcastRoutes(
             .map((ev) => ({
               ...ev,
               sfx_prompt: undefined,
+              sfx_url: undefined,
             }));
         }
       }

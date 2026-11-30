@@ -32,9 +32,14 @@ export class BroadcastAudioMixer {
   // Active sources
   private currentVoiceSource: AudioBufferSourceNode | null = null;
   private currentVoiceUtterance: SpeechSynthesisUtterance | null = null;
+  private activeSfxSources = new Set<AudioBufferSourceNode>();
   private currentBgmSource: AudioBufferSourceNode | null = null;
   private currentBgmGain: GainNode | null = null;
   private previousBgmGain: GainNode | null = null;
+  private activeBgmOscillators: OscillatorNode[] = [];
+  private activeBgmKey: string | null = null;
+  private bgmLoadToken = 0;
+  private bgmFadeTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Audio Buffers Cache
   private bufferCache = new Map<string, AudioBuffer>();
@@ -50,11 +55,13 @@ export class BroadcastAudioMixer {
   private voiceVolume = BROADCAST_CONFIG.AUDIO_DEFAULTS.DEFAULT_VOICE_GAIN;
   private playbackRate = 1.0;
 
-  // Playhead tracking
+  // Playhead tracking & strict serialization token
   private isPlaying = false;
+  private playbackToken = 0;
   private currentSceneIndex = 0;
   private currentEventIndex = 0;
-  private eventPlayheadTimer: any = null;
+  private eventPlayheadTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingSfxTimers: ReturnType<typeof setTimeout>[] = [];
   private callbacks: MixerEventCallback = {};
 
   constructor(callbacks: MixerEventCallback = {}) {
@@ -102,10 +109,12 @@ export class BroadcastAudioMixer {
   }
 
   public loadScript(script: DirectorScript) {
+    // Always stop any previous playback cleanly before loading a new script
+    this.stop();
     this.script = script;
     this.currentSceneIndex = 0;
     this.currentEventIndex = 0;
-    // Prefetch first batch
+    // Prefetch first batch (voices, BGM, SFX)
     this.prefetchAhead();
   }
 
@@ -140,7 +149,7 @@ export class BroadcastAudioMixer {
           this.playbackRate,
           this.ctx?.currentTime || 0
         );
-      } catch (e) {
+      } catch {
         // ignore
       }
     }
@@ -173,6 +182,12 @@ export class BroadcastAudioMixer {
       const target = this.isBgmEnabled ? this.bgmVolume : 0;
       this.bgmGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.1);
     }
+    if (this.isBgmEnabled && this.isPlaying && this.script) {
+      const scene = this.script.scenes[this.currentSceneIndex];
+      if (scene) {
+        this.ensureSceneBgm(scene);
+      }
+    }
     return this.isBgmEnabled;
   }
 
@@ -186,15 +201,18 @@ export class BroadcastAudioMixer {
   }
 
   /**
-   * Auto-duck BGM down to ~0.08 while character or narrator speaks,
-   * then restore smoothly with 300ms ramp afterwards.
+   * Auto-duck BGM down smoothly while character or narrator speaks,
+   * then restore smoothly afterwards.
    */
   private duckBgm(duck: boolean) {
     if (!this.bgmGain || !this.ctx || !this.isBgmEnabled) return;
     const now = this.ctx.currentTime;
     const rampSec = BROADCAST_CONFIG.AUDIO_DEFAULTS.DUCK_RAMP_MS / 1000;
+    const ratio = BROADCAST_CONFIG.AUDIO_DEFAULTS.DEFAULT_BGM_GAIN > 0
+      ? this.bgmVolume / BROADCAST_CONFIG.AUDIO_DEFAULTS.DEFAULT_BGM_GAIN
+      : 1;
     const targetGain = duck
-      ? BROADCAST_CONFIG.AUDIO_DEFAULTS.DUCKED_BGM_GAIN * (this.bgmVolume / BROADCAST_CONFIG.AUDIO_DEFAULTS.DEFAULT_BGM_GAIN)
+      ? Math.min(this.bgmVolume, BROADCAST_CONFIG.AUDIO_DEFAULTS.DUCKED_BGM_GAIN * ratio)
       : this.bgmVolume;
 
     this.bgmGain.gain.cancelScheduledValues(now);
@@ -202,32 +220,150 @@ export class BroadcastAudioMixer {
   }
 
   /**
-   * Start or resume playing the audio drama
+   * Immediately stops active speech, clears timers, and detaches onended callbacks
+   * so stopped nodes can NEVER trigger ghost advanceEvent() chains.
    */
-  public async play(): Promise<void> {
-    await this.initContext();
-    if (!this.script || this.script.scenes.length === 0) return;
-    this.isPlaying = true;
-    this.playCurrentEvent();
-  }
-
-  public pause(): void {
-    this.isPlaying = false;
+  private stopActiveVoice(): void {
     if (this.eventPlayheadTimer) {
       clearTimeout(this.eventPlayheadTimer);
       this.eventPlayheadTimer = null;
     }
+
+    if (this.pendingSfxTimers.length > 0) {
+      for (const timer of this.pendingSfxTimers) {
+        clearTimeout(timer);
+      }
+      this.pendingSfxTimers = [];
+    }
+
     if (this.currentVoiceSource) {
+      const src = this.currentVoiceSource;
+      this.currentVoiceSource = null;
+      src.onended = null;
       try {
-        this.currentVoiceSource.stop();
-      } catch (e) {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+
+    if (this.currentVoiceUtterance) {
+      this.currentVoiceUtterance.onend = null;
+      this.currentVoiceUtterance.onerror = null;
+      this.currentVoiceUtterance = null;
+    }
+
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
         // ignore
       }
-      this.currentVoiceSource = null;
     }
-    if (window.speechSynthesis) {
-      window.speechSynthesis.cancel();
+  }
+
+  private stopActiveSfx(): void {
+    for (const sfxSrc of this.activeSfxSources) {
+      sfxSrc.onended = null;
+      try {
+        sfxSrc.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        sfxSrc.disconnect();
+      } catch {
+        // ignore
+      }
     }
+    this.activeSfxSources.clear();
+  }
+
+  private stopActiveBgm(): void {
+    this.bgmLoadToken++;
+    this.activeBgmKey = null;
+
+    if (this.bgmFadeTimer) {
+      clearTimeout(this.bgmFadeTimer);
+      this.bgmFadeTimer = null;
+    }
+
+    if (this.currentBgmSource) {
+      const bgmSrc = this.currentBgmSource;
+      this.currentBgmSource = null;
+      bgmSrc.onended = null;
+      try {
+        bgmSrc.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        bgmSrc.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+
+    if (this.currentBgmGain) {
+      try {
+        this.currentBgmGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.currentBgmGain = null;
+    }
+
+    if (this.previousBgmGain) {
+      try {
+        this.previousBgmGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.previousBgmGain = null;
+    }
+
+    if (this.activeBgmOscillators.length > 0) {
+      for (const osc of this.activeBgmOscillators) {
+        try {
+          osc.stop();
+        } catch {
+          // ignore
+        }
+        try {
+          osc.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      this.activeBgmOscillators = [];
+    }
+  }
+
+  /**
+   * Start or resume playing the audio drama (strictly serialized — never overlaps)
+   */
+  public async play(): Promise<void> {
+    const token = ++this.playbackToken;
+    this.stopActiveVoice();
+    await this.initContext();
+    if (token !== this.playbackToken) return;
+    if (!this.script || this.script.scenes.length === 0) return;
+
+    this.isPlaying = true;
+    this.playCurrentEvent(token);
+  }
+
+  public pause(): void {
+    this.playbackToken++;
+    this.isPlaying = false;
+    this.stopActiveVoice();
+    this.stopActiveSfx();
+    this.stopActiveBgm();
     this.duckBgm(false);
   }
 
@@ -235,14 +371,6 @@ export class BroadcastAudioMixer {
     this.pause();
     this.currentSceneIndex = 0;
     this.currentEventIndex = 0;
-    if (this.currentBgmSource) {
-      try {
-        this.currentBgmSource.stop();
-      } catch (e) {
-        // ignore
-      }
-      this.currentBgmSource = null;
-    }
   }
 
   public nextEvent(): void {
@@ -270,10 +398,20 @@ export class BroadcastAudioMixer {
   public jumpTo(sceneIndex: number, eventIndex: number) {
     if (!this.script) return;
     const wasPlaying = this.isPlaying;
-    this.pause();
+    // Cancel active voice/timers cleanly; keep BGM running if staying in same scene
+    const prevSceneIdx = this.currentSceneIndex;
+    this.playbackToken++;
+    this.isPlaying = false;
+    this.stopActiveVoice();
+    this.stopActiveSfx();
+
     this.currentSceneIndex = Math.max(0, Math.min(sceneIndex, this.script.scenes.length - 1));
     const scene = this.script.scenes[this.currentSceneIndex];
     this.currentEventIndex = Math.max(0, Math.min(eventIndex, (scene?.events.length || 1) - 1));
+
+    if (prevSceneIdx !== this.currentSceneIndex || !wasPlaying) {
+      this.stopActiveBgm();
+    }
 
     if (wasPlaying) {
       this.play();
@@ -286,19 +424,25 @@ export class BroadcastAudioMixer {
   }
 
   /**
-   * Main playback driver: plays the active event, schedules SFX and BGM,
-   * ducks BGM, and advances to the next event.
+   * Main playback driver: plays the active event strictly one at a time,
+   * schedules scene BGM (once per scene) and SFX, ducks BGM, and advances sequentially.
    */
-  private async playCurrentEvent(): Promise<void> {
-    if (!this.isPlaying || !this.script) return;
+  private async playCurrentEvent(expectedToken?: number): Promise<void> {
+    const token = expectedToken ?? ++this.playbackToken;
+    if (!this.isPlaying || !this.script || token !== this.playbackToken) return;
+
+    // Guarantee zero overlapping voice before starting this event
+    this.stopActiveVoice();
+
     const scene = this.script.scenes[this.currentSceneIndex];
     if (!scene) {
       this.isPlaying = false;
+      this.stopActiveBgm();
       this.callbacks.onPlaybackComplete?.();
       return;
     }
 
-    // Ensure scene BGM is playing/crossfaded
+    // Ensure scene BGM is playing (deduplicated per scene so it never restarts on each line)
     this.ensureSceneBgm(scene);
 
     const event = scene.events[this.currentEventIndex];
@@ -308,9 +452,10 @@ export class BroadcastAudioMixer {
         this.currentSceneIndex++;
         this.currentEventIndex = 0;
         this.callbacks.onSceneChange?.(this.script.scenes[this.currentSceneIndex], this.currentSceneIndex);
-        this.playCurrentEvent();
+        this.playCurrentEvent(token);
       } else {
         this.isPlaying = false;
+        this.stopActiveBgm();
         this.callbacks.onPlaybackComplete?.();
       }
       return;
@@ -327,22 +472,26 @@ export class BroadcastAudioMixer {
 
     // If this is a standalone SFX event
     if (event.type === "sfx") {
-      await this.triggerSfx(event);
-      const sfxDuration = (event.sfx_duration_sec || 2.0) * 1000 / this.playbackRate;
+      await this.triggerSfx(event, token);
+      if (!this.isPlaying || token !== this.playbackToken) return;
+      const sfxDuration = ((event.sfx_duration_sec || 2.0) * 1000) / this.playbackRate;
       this.eventPlayheadTimer = setTimeout(() => {
+        if (!this.isPlaying || token !== this.playbackToken) return;
         this.callbacks.onEventEnd?.(event, this.currentSceneIndex, this.currentEventIndex);
-        this.advanceEvent();
+        this.advanceEvent(token);
       }, sfxDuration);
       return;
     }
 
     // Dialogue or Narration:
-    // If the event also specifies an embedded SFX with offset
-    if (event.sfx_prompt) {
-      const offsetMs = (event.sfx_offset_ms || 0) / this.playbackRate;
-      setTimeout(() => {
-        if (this.isPlaying) this.triggerSfx(event);
+    // If the event also specifies an embedded SFX (stored in event.sfx_url or procedural fallback)
+    if (event.sfx_prompt || event.sfx_url) {
+      const offsetMs = Math.max(0, (event.sfx_offset_ms || 0) / this.playbackRate);
+      const sfxTimer = setTimeout(() => {
+        if (!this.isPlaying || token !== this.playbackToken) return;
+        this.triggerSfx(event, token);
       }, offsetMs);
+      this.pendingSfxTimers.push(sfxTimer);
     }
 
     if (isMuted) {
@@ -350,8 +499,9 @@ export class BroadcastAudioMixer {
       const textLen = (event.text || "").length;
       const readingMs = Math.max(1200, (textLen * 60) / this.playbackRate);
       this.eventPlayheadTimer = setTimeout(() => {
+        if (!this.isPlaying || token !== this.playbackToken) return;
         this.callbacks.onEventEnd?.(event, this.currentSceneIndex, this.currentEventIndex);
-        this.advanceEvent();
+        this.advanceEvent(token);
       }, readingMs);
       return;
     }
@@ -359,56 +509,84 @@ export class BroadcastAudioMixer {
     // Play speech audio (from audio_url or fallback synthesizer)
     this.duckBgm(true);
 
+    let speechEndedFired = false;
     const onSpeechEnd = () => {
+      if (speechEndedFired) return;
+      speechEndedFired = true;
+      if (!this.isPlaying || token !== this.playbackToken) return;
+
       this.duckBgm(false);
       this.callbacks.onEventEnd?.(event, this.currentSceneIndex, this.currentEventIndex);
 
       const pauseAfter = (event.pause_after_ms || 300) / this.playbackRate;
       this.eventPlayheadTimer = setTimeout(() => {
-        this.advanceEvent();
+        if (!this.isPlaying || token !== this.playbackToken) return;
+        this.advanceEvent(token);
       }, pauseAfter);
     };
 
     if (event.audio_url) {
       try {
         const buffer = await this.loadAudioBuffer(event.audio_url);
-        this.playBufferOnBus(buffer, this.voiceGain!, onSpeechEnd);
+        // Critical: verify playback was not paused, skipped, or restarted while awaiting decode
+        if (!this.isPlaying || token !== this.playbackToken) return;
+        this.playBufferOnBus(buffer, this.voiceGain!, onSpeechEnd, token);
       } catch (err) {
+        if (!this.isPlaying || token !== this.playbackToken) return;
         console.warn("Failed to load audio clip, using voice synthesis fallback:", err);
-        this.speakWithSpeechSynthesis(event, onSpeechEnd);
+        this.speakWithSpeechSynthesis(event, onSpeechEnd, token);
       }
     } else {
       // Audio URL not yet ready or failed: use local voice synthesis fallback
-      this.speakWithSpeechSynthesis(event, onSpeechEnd);
+      this.speakWithSpeechSynthesis(event, onSpeechEnd, token);
     }
   }
 
-  private advanceEvent(): void {
-    if (!this.isPlaying || !this.script) return;
+  private advanceEvent(expectedToken: number): void {
+    if (!this.isPlaying || !this.script || expectedToken !== this.playbackToken) return;
     const scene = this.script.scenes[this.currentSceneIndex];
     if (!scene) return;
 
     if (this.currentEventIndex + 1 < scene.events.length) {
       this.currentEventIndex++;
-      this.playCurrentEvent();
+      this.playCurrentEvent(expectedToken);
     } else if (this.currentSceneIndex + 1 < this.script.scenes.length) {
       this.currentSceneIndex++;
       this.currentEventIndex = 0;
       this.callbacks.onSceneChange?.(this.script.scenes[this.currentSceneIndex], this.currentSceneIndex);
-      this.playCurrentEvent();
+      this.playCurrentEvent(expectedToken);
     } else {
       this.isPlaying = false;
+      this.stopActiveBgm();
       this.callbacks.onPlaybackComplete?.();
     }
   }
 
   /**
-   * Plays an AudioBuffer on the specified GainNode.
-   * Requirement 5: Disable detune/playbackRate post-processing by default;
-   * keep pitch/rate variation within 0.9-1.1 and only when a debug flag is on.
+   * Plays an AudioBuffer on the Voice Bus, guaranteeing any prior voice node is stopped first.
    */
-  private playBufferOnBus(buffer: AudioBuffer, bus: GainNode, onEnded?: () => void) {
+  private playBufferOnBus(
+    buffer: AudioBuffer,
+    bus: GainNode,
+    onEnded?: () => void,
+    expectedToken?: number
+  ) {
     if (!this.ctx) return;
+    if (expectedToken !== undefined && (!this.isPlaying || expectedToken !== this.playbackToken)) return;
+
+    // Guarantee no previous voice buffer can ever play concurrently
+    if (this.currentVoiceSource) {
+      const prev = this.currentVoiceSource;
+      this.currentVoiceSource = null;
+      prev.onended = null;
+      try {
+        prev.stop();
+      } catch {}
+      try {
+        prev.disconnect();
+      } catch {}
+    }
+
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
 
@@ -420,15 +598,12 @@ export class BroadcastAudioMixer {
     );
 
     if (isAudioDebug) {
-      // Clamped pitch / playbackRate variation strictly between 0.9 and 1.1
       const clampedRate = Math.max(0.9, Math.min(1.1, this.playbackRate));
       source.playbackRate.setValueAtTime(clampedRate, this.ctx.currentTime);
       if (source.detune) {
-        // Clamp detune within +/- 100 cents (0.94x - 1.06x)
         source.detune.setValueAtTime(0, this.ctx.currentTime);
       }
     } else {
-      // Default: Post-processing disabled, clean 1.0x native playback
       source.playbackRate.setValueAtTime(1.0, this.ctx.currentTime);
       if (source.detune) {
         source.detune.setValueAtTime(0, this.ctx.currentTime);
@@ -441,6 +616,9 @@ export class BroadcastAudioMixer {
       if (this.currentVoiceSource === source) {
         this.currentVoiceSource = null;
       }
+      if (expectedToken !== undefined && (!this.isPlaying || expectedToken !== this.playbackToken)) {
+        return;
+      }
       onEnded?.();
     };
 
@@ -451,17 +629,30 @@ export class BroadcastAudioMixer {
   /**
    * Browser SpeechSynthesis fallback with voice customization per character
    */
-  private speakWithSpeechSynthesis(event: DirectorEvent, onEnded: () => void) {
+  private speakWithSpeechSynthesis(
+    event: DirectorEvent,
+    onEnded: () => void,
+    expectedToken: number
+  ) {
+    if (!this.isPlaying || expectedToken !== this.playbackToken) return;
     const cleanSpeechText = toPlainText(event.text || "");
     if (typeof window === "undefined" || !window.speechSynthesis) {
-      // Environment without SpeechSynthesis (e.g. test or headless), emulate timer
       const textLen = cleanSpeechText.length;
       const readingMs = Math.max(1000, (textLen * 50) / this.playbackRate);
-      setTimeout(onEnded, readingMs);
+      this.eventPlayheadTimer = setTimeout(() => {
+        if (!this.isPlaying || expectedToken !== this.playbackToken) return;
+        onEnded();
+      }, readingMs);
       return;
     }
 
+    if (this.currentVoiceUtterance) {
+      this.currentVoiceUtterance.onend = null;
+      this.currentVoiceUtterance.onerror = null;
+      this.currentVoiceUtterance = null;
+    }
     window.speechSynthesis.cancel();
+
     const utterance = new SpeechSynthesisUtterance(cleanSpeechText);
     utterance.rate = this.playbackRate;
 
@@ -486,9 +677,7 @@ export class BroadcastAudioMixer {
       utterance.pitch = isNarrator ? 0.98 : isFemale ? 1.15 : 0.95;
       utterance.rate = isNarrator ? this.playbackRate * 0.96 : this.playbackRate;
     } else if (isNarrator) {
-      // Default English narration accent: British RP (en-GB)
       utterance.lang = BROADCAST_CONFIG.VOICE_DEFAULTS.SPEECH_SYNTHESIS_LANG;
-      // Find British RP voice (e.g., George, Daniel, Oliver, Serena, or any en-GB)
       const britishVoice = availableVoices.find(
         (v) =>
           (v.lang === "en-GB" || v.lang === "en_GB") &&
@@ -504,12 +693,11 @@ export class BroadcastAudioMixer {
         utterance.voice = britishVoice;
       }
       utterance.pitch = 0.98;
-      utterance.rate = this.playbackRate * 0.96; // Measured cinematic pacing
+      utterance.rate = this.playbackRate * 0.96;
     } else if (charMeta) {
       const isFemale = charMeta.gender?.toLowerCase().includes("female") || charMeta.gender?.toLowerCase().includes("girl");
       utterance.pitch = isFemale ? 1.25 : 0.95;
 
-      // Match voice design language/accent if British specified
       if (charMeta.voice_design?.toLowerCase().includes("british")) {
         utterance.lang = "en-GB";
         const brVoice = availableVoices.find(
@@ -529,34 +717,61 @@ export class BroadcastAudioMixer {
       utterance.rate *= 1.15;
     }
 
-    utterance.onend = () => onEnded();
-    utterance.onerror = () => onEnded();
+    utterance.onend = () => {
+      if (this.currentVoiceUtterance === utterance) {
+        this.currentVoiceUtterance = null;
+      }
+      if (!this.isPlaying || expectedToken !== this.playbackToken) return;
+      onEnded();
+    };
+    utterance.onerror = () => {
+      if (this.currentVoiceUtterance === utterance) {
+        this.currentVoiceUtterance = null;
+      }
+      if (!this.isPlaying || expectedToken !== this.playbackToken) return;
+      onEnded();
+    };
 
     this.currentVoiceUtterance = utterance;
     window.speechSynthesis.speak(utterance);
   }
 
   /**
-   * Trigger SFX: loads audio buffer or produces a rich procedural sound (only when music_sfx_enabled !== false)
+   * Trigger SFX: loads dedicated sfx_url (or audio_url ONLY for standalone sfx events)
+   * and falls back to procedural Web Audio synth when music_sfx_enabled !== false.
+   * Never plays a dialogue event's voice audio_url on the SFX bus!
    */
-  private async triggerSfx(event: DirectorEvent): Promise<void> {
+  private async triggerSfx(event: DirectorEvent, expectedToken?: number): Promise<void> {
     if (!this.ctx || !this.sfxGain || !this.isSfxEnabled) return;
     if (this.script?.music_sfx_enabled === false) return;
-    if (event.audio_url) {
+    if (expectedToken !== undefined && (!this.isPlaying || expectedToken !== this.playbackToken)) return;
+
+    const sfxSrc = event.sfx_url || (event.type === "sfx" ? event.audio_url : undefined);
+    if (sfxSrc) {
       try {
-        const buffer = await this.loadAudioBuffer(event.audio_url);
+        const buffer = await this.loadAudioBuffer(sfxSrc);
+        if (!this.ctx || !this.sfxGain || !this.isSfxEnabled) return;
+        if (expectedToken !== undefined && (!this.isPlaying || expectedToken !== this.playbackToken)) return;
+
         const source = this.ctx.createBufferSource();
         source.buffer = buffer;
-        source.playbackRate.setValueAtTime(this.playbackRate, this.ctx.currentTime);
+        source.playbackRate.setValueAtTime(1.0, this.ctx.currentTime);
         source.connect(this.sfxGain);
+        this.activeSfxSources.add(source);
+        source.onended = () => {
+          this.activeSfxSources.delete(source);
+          try {
+            source.disconnect();
+          } catch {}
+        };
         source.start(0);
         return;
-      } catch (e) {
+      } catch {
         // Fall back to procedural synth
       }
     }
 
-    // Procedural sound effects using Web Audio API nodes
+    if (expectedToken !== undefined && (!this.isPlaying || expectedToken !== this.playbackToken)) return;
     this.synthesizeProceduralSfx(event.sfx_prompt || "impact");
   }
 
@@ -569,30 +784,23 @@ export class BroadcastAudioMixer {
     const p = prompt.toLowerCase();
 
     if (p.includes("explosion") || p.includes("boom") || p.includes("thunder") || p.includes("blast")) {
-      // Deep low-frequency noise rumble
       this.playNoiseBurst(now, 1.8, 150, 0.9);
     } else if (p.includes("punch") || p.includes("hit") || p.includes("slap") || p.includes("strike") || p.includes("impact")) {
-      // Snappy impact
       this.playToneSweep(now, 260, 40, 0.18, "triangle");
       this.playNoiseBurst(now, 0.15, 600, 0.7);
     } else if (p.includes("sword") || p.includes("blade") || p.includes("slash") || p.includes("cut")) {
-      // High metallic whoosh
       this.playToneSweep(now, 1400, 800, 0.22, "sine");
       this.playNoiseBurst(now, 0.25, 2500, 0.5);
-    } else if (p.includes("magic") || p.includes("chime") || p.includes("sparkle") || p.includes("spell")) {
-      // Ascending crystalline arpeggios
+    } else if (p.includes("magic") || p.includes("chime") || p.includes("sparkle") || p.includes("spell") || p.includes("bell") || p.includes("clock")) {
       [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
         this.playPluckTone(now + i * 0.08, freq, 0.45);
       });
     } else if (p.includes("door") || p.includes("creak") || p.includes("close")) {
-      // Wood creak and thud
       this.playToneSweep(now, 85, 55, 0.35, "sawtooth");
     } else if (p.includes("heartbeat") || p.includes("pulse")) {
-      // Double thump
       this.playToneSweep(now, 65, 35, 0.12, "sine");
       this.playToneSweep(now + 0.22, 60, 30, 0.14, "sine");
     } else {
-      // Generic subtle Foley swoosh
       this.playNoiseBurst(now, 0.25, 1200, 0.3);
     }
   }
@@ -659,21 +867,46 @@ export class BroadcastAudioMixer {
   }
 
   /**
-   * Scene BGM Management with 2.0s Crossfades (only when music_sfx_enabled !== false)
+   * Scene BGM Management with 2.0s Crossfades (deduplicated per scene so BGM never stacks)
    */
   private async ensureSceneBgm(scene: DirectorScene) {
-    if (!this.ctx || !this.bgmGain || !this.isBgmEnabled) return;
+    if (!this.ctx || !this.bgmGain || !this.isBgmEnabled || !this.isPlaying) return;
     if (this.script?.music_sfx_enabled === false) return;
+
+    const bgmKey = `${scene.id}::${scene.bgm_url || `pad:${scene.mood || "calm"}`}`;
+    if (
+      this.activeBgmKey === bgmKey &&
+      (this.currentBgmSource || this.activeBgmOscillators.length > 0)
+    ) {
+      // Already playing this scene's BGM
+      return;
+    }
+
+    const loadToken = ++this.bgmLoadToken;
+    this.activeBgmKey = bgmKey;
+
     if (!scene.bgm_url) {
-      // If no BGM URL, generate atmospheric chord pad
       this.playProceduralBgmPad(scene.mood || "calm");
       return;
     }
 
     try {
       const buffer = await this.loadAudioBuffer(scene.bgm_url);
+      if (!this.ctx || !this.bgmGain || !this.isPlaying || !this.isBgmEnabled || loadToken !== this.bgmLoadToken) {
+        return;
+      }
+
       const crossfadeSec = BROADCAST_CONFIG.AUDIO_DEFAULTS.BGM_CROSSFADE_SEC;
       const now = this.ctx.currentTime;
+
+      // Stop any procedural pad oscillators before starting real BGM buffer
+      if (this.activeBgmOscillators.length > 0) {
+        for (const osc of this.activeBgmOscillators) {
+          try { osc.stop(); } catch {}
+          try { osc.disconnect(); } catch {}
+        }
+        this.activeBgmOscillators = [];
+      }
 
       // Crossfade out previous BGM
       if (this.currentBgmGain) {
@@ -681,10 +914,12 @@ export class BroadcastAudioMixer {
         this.previousBgmGain.gain.setValueAtTime(this.previousBgmGain.gain.value, now);
         this.previousBgmGain.gain.linearRampToValueAtTime(0.0001, now + crossfadeSec);
         const oldSource = this.currentBgmSource;
-        setTimeout(() => {
+        if (this.bgmFadeTimer) clearTimeout(this.bgmFadeTimer);
+        this.bgmFadeTimer = setTimeout(() => {
           try {
             oldSource?.stop();
-          } catch (e) {}
+            oldSource?.disconnect();
+          } catch {}
         }, crossfadeSec * 1000 + 100);
       }
 
@@ -704,17 +939,27 @@ export class BroadcastAudioMixer {
       this.currentBgmSource = newSource;
       this.currentBgmGain = newGain;
     } catch (e) {
+      if (!this.isPlaying || loadToken !== this.bgmLoadToken) return;
       console.warn("Failed to load scene BGM, falling back to ambient pad:", e);
       this.playProceduralBgmPad(scene.mood || "calm");
     }
   }
 
   /**
-   * Procedural Ambient BGM pad so reading is never silent
+   * Procedural Ambient BGM pad fallback (cleaned up on pause/stop/scene change)
    */
   private playProceduralBgmPad(mood: string) {
-    if (!this.ctx || !this.bgmGain || !this.isBgmEnabled) return;
-    // Keep ambient drone subtle
+    if (!this.ctx || !this.bgmGain || !this.isBgmEnabled || !this.isPlaying) return;
+
+    // Stop any previous oscillators so they never accumulate
+    if (this.activeBgmOscillators.length > 0) {
+      for (const osc of this.activeBgmOscillators) {
+        try { osc.stop(); } catch {}
+        try { osc.disconnect(); } catch {}
+      }
+      this.activeBgmOscillators = [];
+    }
+
     const chords: Record<string, number[]> = {
       calm: [261.63, 329.63, 392.0, 523.25], // C major
       mystery: [220.0, 261.63, 329.63, 440.0], // A minor
@@ -731,13 +976,12 @@ export class BroadcastAudioMixer {
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, now);
 
-      gain.gain.setValueAtTime(0.025, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.035, now + 1.5);
       osc.connect(gain);
       gain.connect(this.bgmGain!);
       osc.start(now);
-      // Gentle 15-second ambient drone
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 15);
-      osc.stop(now + 15);
+      this.activeBgmOscillators.push(osc);
     });
   }
 
@@ -762,12 +1006,10 @@ export class BroadcastAudioMixer {
     const arrayBuffer = await resp.arrayBuffer();
 
     try {
-      // Decode with AudioContext.decodeAudioData
       const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
       this.bufferCache.set(url, audioBuffer);
       return audioBuffer;
     } catch (decodeErr: any) {
-      // Requirement 5: On failure log the response Content-Type and byte length
       console.error(
         `[Broadcast Audio Decode Failure] Failed to decode audio from ${url}. ` +
         `Response Content-Type: "${contentType}", Byte length: ${arrayBuffer.byteLength} bytes. ` +
@@ -778,10 +1020,23 @@ export class BroadcastAudioMixer {
   }
 
   /**
-   * Prefetch upcoming 3-5 events ahead of current playhead
+   * Prefetch current scene BGM and upcoming 3-5 voice & SFX clips ahead of current playhead
    */
   private prefetchAhead() {
     if (!this.script) return;
+    const enqueueUrl = (u?: string) => {
+      if (!u || this.bufferCache.has(u) || this.prefetchingUrls.has(u)) return;
+      this.prefetchingUrls.add(u);
+      this.loadAudioBuffer(u)
+        .catch(() => {})
+        .finally(() => this.prefetchingUrls.delete(u));
+    };
+
+    const currentScene = this.script.scenes[this.currentSceneIndex];
+    if (this.script.music_sfx_enabled !== false && currentScene?.bgm_url) {
+      enqueueUrl(currentScene.bgm_url);
+    }
+
     const prefetchLimit = BROADCAST_CONFIG.AUDIO_DEFAULTS.DEFAULT_PREFETCH_COUNT;
     let count = 0;
     let sIdx = this.currentSceneIndex;
@@ -791,12 +1046,12 @@ export class BroadcastAudioMixer {
       const scene = this.script.scenes[sIdx];
       if (eIdx < scene.events.length) {
         const ev = scene.events[eIdx];
-        if (ev.audio_url && !this.bufferCache.has(ev.audio_url) && !this.prefetchingUrls.has(ev.audio_url)) {
-          this.prefetchingUrls.add(ev.audio_url);
-          this.loadAudioBuffer(ev.audio_url)
-            .catch(() => {})
-            .finally(() => this.prefetchingUrls.delete(ev.audio_url!));
+        if (ev.audio_url) {
+          enqueueUrl(ev.audio_url);
           count++;
+        }
+        if (this.script.music_sfx_enabled !== false && ev.sfx_url) {
+          enqueueUrl(ev.sfx_url);
         }
         eIdx++;
       } else {

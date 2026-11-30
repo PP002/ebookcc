@@ -15,6 +15,7 @@ import {
   normalizeAndSniffAudio,
   ALL_SUPPORTED_LANGUAGES,
 } from "./lib/broadcastTtsRouting";
+import { handleWorkerAiSettingsRoute } from "./lib/workerAiSettings";
 
 export interface R2HttpMetadata {
   contentType?: string;
@@ -123,6 +124,7 @@ export interface Env {
   API_URL?: string;
   VITE_API_URL?: string;
   YOLO_API_KEY?: string;
+  API_KEY_ENCRYPTION_SECRET?: string;
 }
 
 //（Free plan, 10,000 Neurons/day, make it's default for signin user but not paid）──
@@ -160,7 +162,7 @@ const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, HEAD",
   "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, X-Requested-With, Accept, Origin, x-r2-access-key, x-r2-secret-key, x-r2-bucket, x-r2-endpoint, apikey, x-yolo-url, x-yolo-key, x-yolo-panel-class, x-yolo-text-class, x-yolo-text-only",
+    "Content-Type, Authorization, x-user-id, X-Requested-With, Accept, Origin, x-r2-access-key, x-r2-secret-key, x-r2-bucket, x-r2-endpoint, apikey, x-yolo-url, x-yolo-key, x-yolo-panel-class, x-yolo-text-class, x-yolo-text-only",
 };
 
 function getImageDimensions(buffer: Uint8Array): { width: number; height: number } {
@@ -3396,6 +3398,16 @@ export default {
         });
       } catch (jobErr: any) {
         return jsonResponse({ error: jobErr.message || "Broadcast job failed" }, 500);
+      }
+    }
+
+    // ─────────────────────────────────────────────
+    // Per-Feature AI Provider & Encrypted API Key Vault Routes (/api/ai/*)
+    // ─────────────────────────────────────────────
+    if (url.pathname.startsWith("/api/ai/")) {
+      const aiSettingsResponse = await handleWorkerAiSettingsRoute(request, url, env);
+      if (aiSettingsResponse) {
+        return aiSettingsResponse;
       }
     }
 

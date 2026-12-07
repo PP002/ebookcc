@@ -25,7 +25,7 @@ export function LanguageSelector({ className }: { className?: string }) {
       >
         <SelectTrigger
           size="sm"
-          className="h-8 gap-1.5 bg-background/80 hover:bg-accent/80 text-xs font-medium border-border/60 shadow-xs rounded-full px-3 cursor-pointer transition-colors"
+          className="h-7 gap-1.5 !bg-transparent hover:!bg-transparent dark:!bg-transparent dark:hover:!bg-transparent text-xs font-medium !border-0 border-transparent !shadow-none !outline-none focus-visible:!ring-0 focus-visible:!border-transparent px-1 cursor-pointer transition-colors"
         >
           <Globe className="w-3.5 h-3.5 text-primary shrink-0" />
           <SelectValue>

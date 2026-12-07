@@ -65,7 +65,6 @@ import {
   useLanguage,
   parseLanguageAndRouteFromPath,
   buildPathWithLanguage,
-  LANGUAGES,
 } from "./context/LanguageContext";
 import { LanguageSelector } from "./components/LanguageSelector";
 import { usePageSEO } from "./hooks/usePageSEO";
@@ -665,27 +664,6 @@ function AppContent() {
                   <span className="hidden sm:inline text-border">|</span>
                   <LanguageSelector />
                 </div>
-                <nav aria-label="Languages" className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground/75">
-                  {LANGUAGES.map((langOpt) => (
-                    <a
-                      key={langOpt.code}
-                      href={langOpt.path}
-                      hrefLang={langOpt.code}
-                      onClick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
-                          e.preventDefault();
-                          setLanguage(langOpt.code);
-                        }
-                      }}
-                      className={cn(
-                        "hover:text-primary hover:underline transition-colors",
-                        language === langOpt.code && "text-foreground font-semibold"
-                      )}
-                    >
-                      {langOpt.nativeName}
-                    </a>
-                  ))}
-                </nav>
               </footer>
             </div>
           </div>

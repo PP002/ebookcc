@@ -5977,7 +5977,7 @@ export const Create: React.FC<CreateProps> = ({
       const allElements = Array.from(body.querySelectorAll("*"));
       allElements.forEach((el) => cleanElement(el));
 
-      const spans = Array.from(body.querySelectorAll("span, font"));
+      const spans = Array.from(body.querySelectorAll("span, font, nobr"));
       spans.forEach((span) => {
         const parent = span.parentNode;
         if (parent) {
@@ -5986,6 +5986,24 @@ export const Create: React.FC<CreateProps> = ({
           }
           parent.removeChild(span);
         }
+      });
+
+      // Convert <pre> blocks into wrapped paragraphs so pasted code/formatted text auto-wraps
+      const pres = Array.from(body.querySelectorAll("pre"));
+      pres.forEach((pre) => {
+        const text = (pre.textContent || "").replace(/\u00A0/g, " ");
+        const lines = text.split(/\r?\n/);
+        const frag = doc.createDocumentFragment();
+        for (const line of lines) {
+          const p = doc.createElement("p");
+          if (line.trim()) {
+            p.textContent = line;
+          } else {
+            p.innerHTML = "<br>";
+          }
+          frag.appendChild(p);
+        }
+        pre.parentNode?.replaceChild(frag, pre);
       });
 
       const divs = Array.from(body.querySelectorAll("div, section, article, header, footer, main, aside"));
@@ -6008,6 +6026,15 @@ export const Create: React.FC<CreateProps> = ({
         }
       });
 
+      // Replace non-breaking spaces (\u00A0) with normal spaces so long pasted text wraps naturally
+      const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      let textNode: Node | null;
+      while ((textNode = walker.nextNode())) {
+        if (textNode.nodeValue && textNode.nodeValue.includes("\u00A0")) {
+          textNode.nodeValue = textNode.nodeValue.replace(/\u00A0+/g, " ");
+        }
+      }
+
       const fragment = document.createDocumentFragment();
       while (body.firstChild) {
         fragment.appendChild(body.firstChild);
@@ -6016,13 +6043,14 @@ export const Create: React.FC<CreateProps> = ({
     };
 
     const createFragmentFromPlainText = (text: string): { fragment: DocumentFragment; isInline: boolean } => {
+      const normalized = text.replace(/\u00A0+/g, " ");
       const fragment = document.createDocumentFragment();
-      if (!text.includes("\n") && !text.includes("\r")) {
-        fragment.appendChild(document.createTextNode(text));
+      if (!normalized.includes("\n") && !normalized.includes("\r")) {
+        fragment.appendChild(document.createTextNode(normalized));
         return { fragment, isInline: true };
       }
 
-      const lines = text.split(/\r?\n\r?\n|\r?\n/);
+      const lines = normalized.split(/\r?\n\r?\n|\r?\n/);
       for (const line of lines) {
         const trimmed = line.trim();
         const p = document.createElement("p");
@@ -8786,7 +8814,7 @@ ${manifestImages}  </manifest>
                   }, 0);
                 }
               }}
-              className="relative w-full max-w-4xl bg-card border shadow-sm p-4 sm:p-6 md:p-10 lg:p-12 overflow-y-auto font-serif outline-none editor-doc h-full print-content text-foreground transition-all duration-150"
+              className="relative w-full min-w-0 max-w-4xl bg-card border shadow-sm p-4 sm:p-6 md:p-10 lg:p-12 overflow-y-auto overflow-x-hidden font-serif outline-none editor-doc h-full print-content text-foreground transition-all duration-150"
               contentEditable
               suppressContentEditableWarning
               data-placeholder={t("startWritingYourStory")}
@@ -8809,11 +8837,26 @@ ${manifestImages}  </manifest>
               font-size: clamp(1rem, 0.92rem + 0.42vw, 1.25rem);
               line-height: 1.8;
               letter-spacing: 0.012em;
+              white-space: pre-wrap;
               word-break: break-word;
-              overflow-wrap: break-word;
+              overflow-wrap: anywhere;
               -webkit-font-smoothing: antialiased;
               -moz-osx-font-smoothing: grayscale;
               text-rendering: optimizeLegibility;
+            }
+            .editor-doc *:not(.story-inline-canvas-placeholder):not(.story-inline-canvas-placeholder *) {
+              max-width: 100%;
+              overflow-wrap: anywhere;
+              word-break: break-word;
+            }
+            .editor-doc pre, .editor-doc code {
+              white-space: pre-wrap;
+              overflow-wrap: anywhere;
+              word-break: break-word;
+            }
+            .editor-doc table {
+              width: 100%;
+              table-layout: fixed;
             }
             .editor-doc h1, .editor-doc h2, .editor-doc p { position: relative; min-height: 1.5em; }
             .editor-doc > div:not(.story-inline-canvas-placeholder) { position: relative; min-height: 1.5em; }

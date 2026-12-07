@@ -254,6 +254,9 @@ export function AISettingsDialog() {
   }, [activeTab, featureSettings, catalog]);
 
   const handleModeChange = (featId: string, mode: "platform_credits" | "own_key") => {
+    if (mode === "platform_credits") {
+      toast.info("Coming soon—stay tuned!");
+    }
     setFeatureSettings((prev) => {
       const current = prev[featId] || {
         mode: catalog[featId]?.defaultMode || "platform_credits",

@@ -38,7 +38,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 const mangaBg = "/features/manga-translation.png";
 const multiAiBg = "/features/multi-ai.png?v=3";
 const panelSplitterBg = "/features/panel-splitter.png?v=3";
@@ -65,6 +65,7 @@ import {
   useLanguage,
   parseLanguageAndRouteFromPath,
   buildPathWithLanguage,
+  LANGUAGES,
 } from "./context/LanguageContext";
 import { LanguageSelector } from "./components/LanguageSelector";
 import { usePageSEO } from "./hooks/usePageSEO";
@@ -317,9 +318,15 @@ function AppContent() {
         <header className="sticky top-0 z-50 w-full border-b border-border/15 bg-background/80 backdrop-blur-md">
           <div className="w-full px-4 h-14 flex items-center justify-between gap-4">
             {/* Logo Brand */}
-            <div
-              onClick={() => navigate("home")}
-              className="flex items-center gap-2.5 cursor-pointer select-none shrink-0 group"
+            <a
+              href={buildPath("home")}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                  e.preventDefault();
+                  navigate("home");
+                }
+              }}
+              className="flex items-center gap-2.5 cursor-pointer select-none shrink-0 group no-underline"
               title="Back to Home"
             >
               <img
@@ -333,37 +340,67 @@ function AppContent() {
               <span className="font-sans font-bold text-base tracking-tight text-foreground hidden sm:inline portrait:hidden">
                 EBookCC
               </span>
-            </div>
+            </a>
 
             {/* Navigational Tabs */}
-            <nav className="flex items-center gap-1 sm:gap-2">
-              <Button
-                variant={currentPath === "read" ? "default" : "ghost"}
-                size="sm"
-                className="h-8.5 text-xs font-bold gap-1 rounded-none px-2.5 sm:px-3"
-                onClick={() => navigate("read")}
+            <nav className="flex items-center gap-1 sm:gap-2" aria-label="Primary">
+              <a
+                href={buildPath("read")}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    navigate("read");
+                  }
+                }}
+                className={cn(
+                  buttonVariants({
+                    variant: currentPath === "read" ? "default" : "ghost",
+                    size: "sm",
+                  }),
+                  "h-8.5 text-xs font-bold gap-1 rounded-none px-2.5 sm:px-3 no-underline"
+                )}
               >
                 <BookOpen
                   className={`w-3.5 h-3.5 ${currentPath === "read" ? "text-primary-foreground" : "text-primary"}`}
                 />
                 <span className="hidden sm:inline portrait:hidden">{t("read")}</span>
-              </Button>
-              <Button
-                variant={currentPath === "create" ? "default" : "ghost"}
-                size="sm"
-                className="h-8.5 text-xs font-bold gap-1 rounded-none px-2.5 sm:px-3"
-                onClick={() => navigate("create")}
+              </a>
+              <a
+                href={buildPath("create")}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    navigate("create");
+                  }
+                }}
+                className={cn(
+                  buttonVariants({
+                    variant: currentPath === "create" ? "default" : "ghost",
+                    size: "sm",
+                  }),
+                  "h-8.5 text-xs font-bold gap-1 rounded-none px-2.5 sm:px-3 no-underline"
+                )}
               >
                 <PenTool
                   className={`w-3.5 h-3.5 ${currentPath === "create" ? "text-primary-foreground" : "text-primary"}`}
                 />
                 <span className="hidden sm:inline portrait:hidden">{t("create")}</span>
-              </Button>
-              <Button
-                variant={currentPath === "convert" ? "default" : "ghost"}
-                size="sm"
-                className="h-8.5 text-xs font-bold gap-1 rounded-none px-2.5 sm:px-3"
-                onClick={() => navigate("convert")}
+              </a>
+              <a
+                href={buildPath("convert")}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    navigate("convert");
+                  }
+                }}
+                className={cn(
+                  buttonVariants({
+                    variant: currentPath === "convert" ? "default" : "ghost",
+                    size: "sm",
+                  }),
+                  "h-8.5 text-xs font-bold gap-1 rounded-none px-2.5 sm:px-3 no-underline"
+                )}
               >
                 <Wrench
                   className={`w-3.5 h-3.5 ${currentPath === "convert" ? "text-primary-foreground" : "text-primary"}`}
@@ -371,7 +408,7 @@ function AppContent() {
                 <span className="hidden sm:inline portrait:hidden">
                   {t("convert")}
                 </span>
-              </Button>
+              </a>
             </nav>
 
             {/* Right Layout Controls */}
@@ -402,7 +439,7 @@ function AppContent() {
       <main className="flex-1 flex flex-col min-h-0">
         {currentPath === "home" && (
           <div className="w-full overflow-y-auto h-full no-scrollbar">
-            <div className="w-full max-w-full py-8 px-4 sm:px-8 lg:px-12 space-y-12 h-full">
+            <div className="w-full max-w-full pt-8 pb-4 px-4 sm:px-8 lg:px-12 space-y-10">
               <header className="flex flex-col items-center gap-2 text-center max-w-4xl mx-auto py-2 px-4">
                 <h1 className="text-xl md:text-2xl font-black tracking-tight text-foreground mt-4 uppercase font-mono">
                   {t("heroTitle")}
@@ -578,7 +615,7 @@ function AppContent() {
               </section>
 
               {/* Footer */}
-              <footer className="text-center text-xs text-muted-foreground pt-12 pb-32 border-t border-border/10 flex items-center justify-center">
+              <footer className="text-center text-xs text-muted-foreground pt-4 pb-2 !mt-4 border-t border-border/10 flex flex-col items-center justify-center gap-2.5">
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 font-medium">
                   <button
                     type="button"
@@ -599,12 +636,18 @@ function AppContent() {
                     </a>
                   </span>
                   <span className="hidden sm:inline text-border">|</span>
-                  <button
-                    onClick={() => navigate("faq")}
+                  <a
+                    href={buildPath("faq")}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                        e.preventDefault();
+                        navigate("faq");
+                      }
+                    }}
                     className="underline hover:text-primary transition-colors cursor-pointer font-medium"
                   >
                     {t("faq") || "FAQ"}
-                  </button>
+                  </a>
                   <span className="hidden sm:inline text-border">|</span>
                   <button
                     onClick={() => setComplianceModal({ isOpen: true, tab: "privacy" })}
@@ -622,6 +665,27 @@ function AppContent() {
                   <span className="hidden sm:inline text-border">|</span>
                   <LanguageSelector />
                 </div>
+                <nav aria-label="Languages" className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground/75">
+                  {LANGUAGES.map((langOpt) => (
+                    <a
+                      key={langOpt.code}
+                      href={langOpt.path}
+                      hrefLang={langOpt.code}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                          e.preventDefault();
+                          setLanguage(langOpt.code);
+                        }
+                      }}
+                      className={cn(
+                        "hover:text-primary hover:underline transition-colors",
+                        language === langOpt.code && "text-foreground font-semibold"
+                      )}
+                    >
+                      {langOpt.nativeName}
+                    </a>
+                  ))}
+                </nav>
               </footer>
             </div>
           </div>

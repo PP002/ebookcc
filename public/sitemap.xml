@@ -9,7 +9,7 @@
   <!-- English: Home -->
   <url>
     <loc>https://ebookcc.com/</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -30,7 +30,7 @@
   <!-- English: Read -->
   <url>
     <loc>https://ebookcc.com/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -51,7 +51,7 @@
   <!-- English: Create -->
   <url>
     <loc>https://ebookcc.com/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -72,7 +72,7 @@
   <!-- English: Convert -->
   <url>
     <loc>https://ebookcc.com/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -93,7 +93,7 @@
   <!-- English: FAQ -->
   <url>
     <loc>https://ebookcc.com/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -117,7 +117,7 @@
 
   <url>
     <loc>https://ebookcc.com/ja</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -137,7 +137,7 @@
 
   <url>
     <loc>https://ebookcc.com/ja/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -157,7 +157,7 @@
 
   <url>
     <loc>https://ebookcc.com/ja/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -177,7 +177,7 @@
 
   <url>
     <loc>https://ebookcc.com/ja/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -197,7 +197,7 @@
 
   <url>
     <loc>https://ebookcc.com/ja/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -221,7 +221,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hans</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -241,7 +241,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hans/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -261,7 +261,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hans/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -281,7 +281,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hans/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -301,7 +301,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hans/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -325,7 +325,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hant</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -345,7 +345,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hant/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -365,7 +365,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hant/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -385,7 +385,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hant/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -405,7 +405,7 @@
 
   <url>
     <loc>https://ebookcc.com/zh-hant/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -429,7 +429,7 @@
 
   <url>
     <loc>https://ebookcc.com/ko</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -449,7 +449,7 @@
 
   <url>
     <loc>https://ebookcc.com/ko/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -469,7 +469,7 @@
 
   <url>
     <loc>https://ebookcc.com/ko/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -489,7 +489,7 @@
 
   <url>
     <loc>https://ebookcc.com/ko/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -509,7 +509,7 @@
 
   <url>
     <loc>https://ebookcc.com/ko/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -533,7 +533,7 @@
 
   <url>
     <loc>https://ebookcc.com/fr</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -553,7 +553,7 @@
 
   <url>
     <loc>https://ebookcc.com/fr/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -573,7 +573,7 @@
 
   <url>
     <loc>https://ebookcc.com/fr/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -593,7 +593,7 @@
 
   <url>
     <loc>https://ebookcc.com/fr/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -613,7 +613,7 @@
 
   <url>
     <loc>https://ebookcc.com/fr/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -637,7 +637,7 @@
 
   <url>
     <loc>https://ebookcc.com/es</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -657,7 +657,7 @@
 
   <url>
     <loc>https://ebookcc.com/es/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -677,7 +677,7 @@
 
   <url>
     <loc>https://ebookcc.com/es/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -697,7 +697,7 @@
 
   <url>
     <loc>https://ebookcc.com/es/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -717,7 +717,7 @@
 
   <url>
     <loc>https://ebookcc.com/es/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -741,7 +741,7 @@
 
   <url>
     <loc>https://ebookcc.com/pt</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -761,7 +761,7 @@
 
   <url>
     <loc>https://ebookcc.com/pt/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -781,7 +781,7 @@
 
   <url>
     <loc>https://ebookcc.com/pt/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -801,7 +801,7 @@
 
   <url>
     <loc>https://ebookcc.com/pt/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -821,7 +821,7 @@
 
   <url>
     <loc>https://ebookcc.com/pt/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -845,7 +845,7 @@
 
   <url>
     <loc>https://ebookcc.com/de</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -865,7 +865,7 @@
 
   <url>
     <loc>https://ebookcc.com/de/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -885,7 +885,7 @@
 
   <url>
     <loc>https://ebookcc.com/de/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -905,7 +905,7 @@
 
   <url>
     <loc>https://ebookcc.com/de/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -925,7 +925,7 @@
 
   <url>
     <loc>https://ebookcc.com/de/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -949,7 +949,7 @@
 
   <url>
     <loc>https://ebookcc.com/ar</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -969,7 +969,7 @@
 
   <url>
     <loc>https://ebookcc.com/ar/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -989,7 +989,7 @@
 
   <url>
     <loc>https://ebookcc.com/ar/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -1009,7 +1009,7 @@
 
   <url>
     <loc>https://ebookcc.com/ar/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -1029,7 +1029,7 @@
 
   <url>
     <loc>https://ebookcc.com/ar/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -1053,7 +1053,7 @@
 
   <url>
     <loc>https://ebookcc.com/ru</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -1073,7 +1073,7 @@
 
   <url>
     <loc>https://ebookcc.com/ru/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -1093,7 +1093,7 @@
 
   <url>
     <loc>https://ebookcc.com/ru/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -1113,7 +1113,7 @@
 
   <url>
     <loc>https://ebookcc.com/ru/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -1133,7 +1133,7 @@
 
   <url>
     <loc>https://ebookcc.com/ru/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />
@@ -1157,7 +1157,7 @@
 
   <url>
     <loc>https://ebookcc.com/it</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/" />
@@ -1177,7 +1177,7 @@
 
   <url>
     <loc>https://ebookcc.com/it/read</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/read" />
@@ -1197,7 +1197,7 @@
 
   <url>
     <loc>https://ebookcc.com/it/create</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/create" />
@@ -1217,7 +1217,7 @@
 
   <url>
     <loc>https://ebookcc.com/it/convert</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/convert" />
@@ -1237,7 +1237,7 @@
 
   <url>
     <loc>https://ebookcc.com/it/faq</loc>
-    <lastmod>2026-08-24</lastmod>
+    <lastmod>2026-12-06</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://ebookcc.com/faq" />

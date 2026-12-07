@@ -27,6 +27,7 @@ import {
   synthesizeElevenLabsSfx,
   inferSceneMusicAndSfxCues,
 } from "./lib/byokTts";
+import { resolveSEORoute, injectSEOMetadata } from "./seoMetadata";
 
 export interface R2HttpMetadata {
   contentType?: string;
@@ -831,6 +832,44 @@ export default {
     // Health check routes
     if (url.pathname === "/health" || url.pathname === "/api/health") {
       return new Response("OK", { status: 200, headers: corsHeaders });
+    }
+
+    // ─────────────────────────────────────────────
+    // Canonical Protocol & Host Enforcement (Single-Hop 301 for ebookcc.com)
+    // ─────────────────────────────────────────────
+    const hostLower = url.hostname.toLowerCase();
+    const isProductionApex = hostLower === "ebookcc.com" || hostLower === "www.ebookcc.com";
+    const isFileLikePath = /\.[a-z0-9]{1,8}$/i.test(url.pathname) && !url.pathname.toLowerCase().endsWith(".html");
+
+    if (
+      isProductionApex &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      !url.pathname.startsWith("/api/")
+    ) {
+      const needsHttpsOrApex = url.protocol === "http:" || hostLower === "www.ebookcc.com";
+      if (!isFileLikePath) {
+        const seoRes = resolveSEORoute(url.pathname);
+        if (needsHttpsOrApex || (seoRes.redirectTo && seoRes.redirectTo !== url.pathname)) {
+          const targetPath = seoRes.redirectTo || url.pathname;
+          const location = `https://ebookcc.com${targetPath}${url.search}`;
+          return new Response(null, {
+            status: 301,
+            headers: {
+              Location: location,
+              "Cache-Control": "public, max-age=86400",
+            },
+          });
+        }
+      } else if (needsHttpsOrApex) {
+        const location = `https://ebookcc.com${url.pathname}${url.search}`;
+        return new Response(null, {
+          status: 301,
+          headers: {
+            Location: location,
+            "Cache-Control": "public, max-age=86400",
+          },
+        });
+      }
     }
 
     // ─────────────────────────────────────────────
@@ -3702,9 +3741,57 @@ export default {
     }
 
     // ─────────────────────────────────────────────
-    // Static Assets serving (SPA fallback)
+    // Static Assets & Dynamic SSR SEO HTML Serving
     // ─────────────────────────────────────────────
     if (env.ASSETS) {
+      const isHtmlPageRequest =
+        (request.method === "GET" || request.method === "HEAD") &&
+        !isFileLikePath;
+
+      if (isHtmlPageRequest) {
+        const resolution = resolveSEORoute(url.pathname);
+
+        // 1. Issue permanent 301 redirect for legacy/alias/uppercase/trailing-slash routes
+        //    (/en/* -> /*, /jp/* -> /ja/*, /zh-Hans/* -> /zh-hans/*, /zh-Hant/* -> /zh-hant/*)
+        if (resolution.redirectTo && resolution.redirectTo !== url.pathname) {
+          const targetUrl = `${url.origin}${resolution.redirectTo}${url.search}`;
+          return new Response(null, {
+            status: 301,
+            headers: {
+              Location: targetUrl,
+              "Cache-Control": "public, max-age=86400",
+            },
+          });
+        }
+
+        // 2. Fetch built SPA shell (index.html via "/") from Static Assets
+        let shellRes = await env.ASSETS.fetch(new Request(new URL("/", url.origin), { method: "GET" }));
+        if (shellRes.status >= 300 && shellRes.status < 400) {
+          const loc = shellRes.headers.get("location");
+          if (loc) {
+            shellRes = await env.ASSETS.fetch(new Request(new URL(loc, url.origin), { method: "GET" }));
+          }
+        }
+
+        if (shellRes.ok) {
+          const template = await shellRes.text();
+          const { html } = injectSEOMetadata(template, url.pathname);
+          const headers = new Headers({
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "public, max-age=0, must-revalidate",
+            "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+            "Cross-Origin-Resource-Policy": "cross-origin",
+          });
+          if (resolution.isNotFound || !resolution.isIndexable) {
+            headers.set("X-Robots-Tag", "noindex, follow");
+          }
+          return new Response(request.method === "HEAD" ? null : html, {
+            status: resolution.isNotFound ? 404 : 200,
+            headers,
+          });
+        }
+      }
+
       const assetRes = await env.ASSETS.fetch(request);
       const headers = new Headers(assetRes.headers);
       headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");

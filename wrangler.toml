@@ -8,8 +8,20 @@ enabled = false
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/Models/*", "/models/*", "/wasm/*"]
+not_found_handling = "none"
+run_worker_first = [
+  "/*",
+  "!/assets/*",
+  "!/features/*",
+  "!/Audio/*",
+  "!/logo.svg",
+  "!/sitemap.xml",
+  "!/robots.txt",
+  "!/coi-serviceworker.js",
+  "!/add-text-insert-images.svg",
+  "!/create-comic.svg",
+  "!/reorganize-comics.svg"
+]
 
 [ai]
 binding = "AI"

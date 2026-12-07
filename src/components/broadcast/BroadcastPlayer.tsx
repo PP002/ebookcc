@@ -11,6 +11,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { toast } from "sonner";
 import {
   Radio,
   Play,
@@ -967,8 +968,7 @@ export function BroadcastPlayer({
                           variant="secondary"
                           size="sm"
                           onClick={() => {
-                            window.history.pushState({}, "", "/billing");
-                            window.dispatchEvent(new PopStateEvent("popstate"));
+                            toast.info("Coming soon—stay tuned!");
                           }}
                           className="shrink-0 text-xs"
                         >

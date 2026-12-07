@@ -111,7 +111,12 @@ export function BillingDialog() {
   }, [showBillingDialog, user]);
 
   // Handle Add Funds
-  const handleAddFunds = async (isSandbox: boolean = false) => {
+  const handleAddFunds = async (_isSandbox: boolean = false) => {
+    toast.info("Coming soon—stay tuned!");
+    return;
+  };
+
+  const _handleAddFundsLegacy = async (isSandbox: boolean = false) => {
     if (!user) {
       setShowBillingDialog(false);
       setShowAuthDialog(true);

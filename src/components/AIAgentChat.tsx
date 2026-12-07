@@ -1449,7 +1449,7 @@ export function AIAgentChat({
         <button
           id="ai-agent-toggle-btn"
           onClick={() => setIsOpen(true)}
-          className="relative px-3 py-1.5 portrait:w-9 portrait:h-9 portrait:p-0 portrait:justify-center flex gap-1.5 items-center hover:opacity-80 transition-all text-foreground cursor-pointer shadow-md rounded font-semibold text-xs tracking-wide border-0 outline-none"
+          className="relative px-3.5 py-1.5 portrait:w-9 portrait:h-9 portrait:p-0 portrait:justify-center flex gap-1.5 items-center hover:opacity-80 transition-all text-foreground cursor-pointer shadow-md rounded-full font-semibold text-xs tracking-wide border-0 outline-none"
           style={{ backgroundColor: "rgb(45, 198, 207)", color: "#000" }}
         >
           <Bot className="w-3.5 h-3.5" />

@@ -2908,7 +2908,7 @@ export default function Convert({
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
     if (searchParams.get('upload') === 'true' && pages.length === 0) {
-      window.history.replaceState(null, '', '/convert');
+      window.history.replaceState(null, '', window.location.pathname || '/convert');
       setTimeout(() => {
         const inputEl = document.querySelector('input[type="file"]') as HTMLInputElement;
         if (inputEl) {
@@ -2983,6 +2983,10 @@ export default function Convert({
   }, []);
 
   const handleSelectSplitModel = async (modelId: YoloModelId) => {
+    if (modelId === 'dpt') {
+      toast.info("Coming soon—stay tuned!");
+      return;
+    }
     setActiveSplitModel(modelId);
     setConvertSplitModelPreference(modelId);
 
@@ -2990,21 +2994,13 @@ export default function Convert({
     const cached = await isModelCached(modelInfo.filename);
     if (!cached) {
       setIsDownloadingSplitModel(modelId);
-      if (modelId === 'dpt') {
-        toast.info(`Checking for dpt.onnx in R2 /Models/...`);
-      } else {
-        toast.info(`Caching dp.onnx (~9.6 MB) into browser storage...`);
-      }
+      toast.info(`Caching dp.onnx (~9.6 MB) into browser storage...`);
       try {
         await getModelBytesFromCacheOrR2(modelInfo.filename);
         setModelCacheStatus(prev => ({ ...prev, [modelId]: true }));
         toast.success(`${modelInfo.name} cached! Ready for Split Model inference.`);
       } catch (err: any) {
-        if (modelId === 'dpt') {
-          toast.info(`dpt.onnx is not yet uploaded to /Models/. dp.onnx will be used until dpt.onnx is added.`);
-        } else {
-          toast.error(`Failed to download ${modelInfo.filename}: ${err.message || 'Network error'}`);
-        }
+        toast.error(`Failed to download ${modelInfo.filename}: ${err.message || 'Network error'}`);
       } finally {
         setIsDownloadingSplitModel(null);
       }

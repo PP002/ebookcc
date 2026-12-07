@@ -135,6 +135,11 @@ export function BillingPage({ onBack, onNavigateAI }: BillingPageProps) {
 
   // Initiate Stripe or sandbox top-up
   const handleTopUp = async () => {
+    toast.info("Coming soon—stay tuned!");
+    return;
+  };
+
+  const _handleTopUpLegacy = async () => {
     if (!user) {
       toast.error(copy.toasts.signInTopUp);
       setShowAuthDialog(true);

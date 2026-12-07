@@ -9,6 +9,7 @@ import {
   getCanonicalUrl,
   generateHreflangLinks,
   generateStructuredData,
+  resolveSEORoute,
 } from "@/seoMetadata";
 import { LanguageCode } from "@/context/LanguageContext";
 
@@ -64,10 +65,10 @@ export function buildRootUrl(view: ViewRoute): string {
  * React hook to synchronize all SEO elements in <head> during client-side navigation:
  * - <title>
  * - <meta name="description" content="...">
+ * - <meta name="robots" content="...">
  * - <link rel="canonical" href="...">
  * - <link rel="alternate" hreflang="..." href="..."> (all 13 language variations)
- * - Open Graph tags
- * - Twitter Card tags
+ * - Open Graph & Twitter Card tags
  * - Schema.org JSON-LD Structured Data
  */
 export function usePageSEO({
@@ -80,12 +81,22 @@ export function usePageSEO({
   useEffect(() => {
     if (typeof document === "undefined") return;
 
-    const normalizedLang = normalizeLanguageCode(language);
-    const langConfig = SEO_LANGUAGES.find((l) => l.code === normalizedLang) || SEO_LANGUAGES[0];
+    const pathResolution =
+      typeof window !== "undefined" ? resolveSEORoute(window.location.pathname) : null;
+    const effectiveLang: SupportedLanguage =
+      pathResolution && !pathResolution.isNotFound
+        ? pathResolution.lang
+        : normalizeLanguageCode(language);
+    const effectiveView: ViewRoute =
+      pathResolution && !pathResolution.isNotFound ? pathResolution.view : view;
+    const isIndexable = pathResolution ? pathResolution.isIndexable && !pathResolution.isNotFound : (view !== "billing" && view !== "ai");
 
-    const title = customTitle || SEO_TITLES[normalizedLang]?.[view] || SEO_TITLES.en[view];
-    const description = customDescription || SEO_DESCRIPTIONS[normalizedLang]?.[view] || SEO_DESCRIPTIONS.en[view];
-    const canonicalUrl = getCanonicalUrl(normalizedLang, view);
+    const langConfig = SEO_LANGUAGES.find((l) => l.code === effectiveLang) || SEO_LANGUAGES[0];
+
+    const title = customTitle || SEO_TITLES[effectiveLang]?.[effectiveView] || SEO_TITLES.en[effectiveView];
+    const description =
+      customDescription || SEO_DESCRIPTIONS[effectiveLang]?.[effectiveView] || SEO_DESCRIPTIONS.en[effectiveView];
+    const canonicalUrl = getCanonicalUrl(effectiveLang, effectiveView);
     const ogImage = coverImage || `${BASE_URL}/logo.svg`;
 
     // 1. Update Document Title
@@ -106,10 +117,15 @@ export function usePageSEO({
       element.setAttribute("content", content);
     };
 
-    // 4. Meta Description, Robots & Keywords
+    // 4. Meta Description & Robots
     setMetaTag("name", "description", description);
-    setMetaTag("name", "robots", "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1");
-    setMetaTag("name", "keywords", "comic creator, manga translator, ai ocr manga, cbz to epub, convert comic to kindle, online ebook converter, read manga online, speech bubble editor");
+    setMetaTag(
+      "name",
+      "robots",
+      isIndexable
+        ? "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+        : "noindex, follow"
+    );
 
     // 5. Open Graph Meta Tags
     setMetaTag("property", "og:title", title);
@@ -126,7 +142,7 @@ export function usePageSEO({
     setMetaTag("name", "twitter:description", description);
     setMetaTag("name", "twitter:image", ogImage);
 
-    // 7. Canonical Tag Management (Always self-referencing and exact)
+    // 7. Canonical Tag Management (Always self-referencing and aligned with URL)
     let canonicalLink = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonicalLink) {
       canonicalLink = document.createElement("link");
@@ -139,14 +155,16 @@ export function usePageSEO({
     const existingAlternates = document.head.querySelectorAll('link[rel="alternate"][hreflang]');
     existingAlternates.forEach((el) => el.remove());
 
-    const hreflangLinks = generateHreflangLinks(view);
-    hreflangLinks.forEach((l) => {
-      const altLink = document.createElement("link");
-      altLink.setAttribute("rel", "alternate");
-      altLink.setAttribute("hreflang", l.hreflang);
-      altLink.setAttribute("href", l.href);
-      document.head.appendChild(altLink);
-    });
+    if (isIndexable) {
+      const hreflangLinks = generateHreflangLinks(effectiveView);
+      hreflangLinks.forEach((l) => {
+        const altLink = document.createElement("link");
+        altLink.setAttribute("rel", "alternate");
+        altLink.setAttribute("hreflang", l.hreflang);
+        altLink.setAttribute("href", l.href);
+        document.head.appendChild(altLink);
+      });
+    }
 
     // 9. Structured Data JSON-LD
     let scriptJsonLd = document.getElementById("ebookcc-structured-data-jsonld") as HTMLScriptElement | null;
@@ -157,7 +175,7 @@ export function usePageSEO({
       document.head.appendChild(scriptJsonLd);
     }
 
-    const structuredData = generateStructuredData(normalizedLang, view, canonicalUrl, description);
+    const structuredData = generateStructuredData(effectiveLang, effectiveView, canonicalUrl, description);
     scriptJsonLd.textContent = JSON.stringify(structuredData, null, 2);
   }, [view, language, customTitle, customDescription, coverImage]);
 }

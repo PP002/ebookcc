@@ -664,6 +664,9 @@ export function AIPage({ onBack, onNavigateBilling }: AIPageProps) {
 
   // Master switch handler: applies chosen mode to all sections
   const handleMainModeChange = (newMode: FeatureMode) => {
+    if (newMode === "platform_credits") {
+      toast.info("Coming soon—stay tuned!");
+    }
     setMainBillingMode(newMode);
     try {
       localStorage.setItem("ai_main_billing_mode", newMode);
@@ -830,6 +833,9 @@ export function AIPage({ onBack, onNavigateBilling }: AIPageProps) {
     featureKey: string,
     updates: Partial<FeatureSettingEntry>
   ) => {
+    if (updates.mode === "platform_credits") {
+      toast.info("Coming soon—stay tuned!");
+    }
     setFeatureSettings((prev) => {
       const updatedEntry: FeatureSettingEntry = {
         ...(prev[featureKey] || DEFAULT_FEATURE_SETTINGS[featureKey]),

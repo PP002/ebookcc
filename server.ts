@@ -3678,16 +3678,22 @@ STRICT INSTRUCTIONS:
         }
 
         const url = req.originalUrl;
+        const queryIdx = url.indexOf('?');
+        const querySuffix = queryIdx >= 0 ? url.slice(queryIdx) : '';
         const resolution = resolveSEORoute(req.path);
         if (resolution.redirectTo && resolution.redirectTo !== req.path) {
-          return res.redirect(301, resolution.redirectTo);
+          return res.redirect(301, `${resolution.redirectTo}${querySuffix}`);
         }
 
         const indexPath = path.resolve(process.cwd(), 'index.html');
         let template = fs.readFileSync(indexPath, 'utf-8');
         template = await vite.transformIndexHtml(url, template);
         const { html } = injectSEOMetadata(template, req.path);
-        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+        const status = resolution.isNotFound ? 404 : 200;
+        if (resolution.isNotFound || !resolution.isIndexable) {
+          res.setHeader('X-Robots-Tag', 'noindex, follow');
+        }
+        res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
       } catch (e: any) {
         if (vite && vite.ssrFixStacktrace) {
           vite.ssrFixStacktrace(e);
@@ -3709,16 +3715,22 @@ STRICT INSTRUCTIONS:
             return res.status(404).send('Resource not found');
           }
 
+          const queryIdx = req.originalUrl.indexOf('?');
+          const querySuffix = queryIdx >= 0 ? req.originalUrl.slice(queryIdx) : '';
           const resolution = resolveSEORoute(req.path);
           if (resolution.redirectTo && resolution.redirectTo !== req.path) {
-            return res.redirect(301, resolution.redirectTo);
+            return res.redirect(301, `${resolution.redirectTo}${querySuffix}`);
           }
 
           const indexPath = path.join(distPath, 'index.html');
           if (fs.existsSync(indexPath)) {
             const template = fs.readFileSync(indexPath, 'utf-8');
             const { html } = injectSEOMetadata(template, req.path);
-            return res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+            const status = resolution.isNotFound ? 404 : 200;
+            if (resolution.isNotFound || !resolution.isIndexable) {
+              res.setHeader('X-Robots-Tag', 'noindex, follow');
+            }
+            return res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
           }
           res.sendFile(indexPath);
         } catch (err: any) {

@@ -4657,16 +4657,25 @@ export const Create: React.FC<CreateProps> = ({
 
   const [activeBubbleId, setActiveBubbleId] = useState<string | null>(null);
   const [isComicPanelExpanded, setIsComicPanelExpanded] = useState(false);
-  isComicPanelExpandedRef.current = isComicPanelExpanded;
+  const [expandedInlineCanvasId, setExpandedInlineCanvasId] = useState<string | null>(null);
+  const isStoryCanvasExpanded = createMode === "document" && expandedInlineCanvasId !== null;
+  const isAnyPanelExpanded = isComicPanelExpanded || isStoryCanvasExpanded;
+  isComicPanelExpandedRef.current = isAnyPanelExpanded;
+
+  useEffect(() => {
+    if (createMode !== "document") {
+      setExpandedInlineCanvasId(null);
+    }
+  }, [createMode]);
 
   useEffect(() => {
     if (onFullscreenChange) {
-      onFullscreenChange(isComicPanelExpanded);
+      onFullscreenChange(isAnyPanelExpanded);
     }
-  }, [isComicPanelExpanded, onFullscreenChange]);
+  }, [isAnyPanelExpanded, onFullscreenChange]);
 
   useEffect(() => {
-    if (isComicPanelExpanded) {
+    if (isAnyPanelExpanded) {
       setIsBubbleSidebarOpen(false);
       setIsSidebarOpen(false);
       if (isMobileDevice) {
@@ -4683,6 +4692,7 @@ export const Create: React.FC<CreateProps> = ({
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
           setIsComicPanelExpanded(false);
+          setExpandedInlineCanvasId(null);
           setCollapseFullPanelSignal((s) => s + 1);
         }
       };
@@ -4700,7 +4710,7 @@ export const Create: React.FC<CreateProps> = ({
         }
       };
     }
-  }, [isComicPanelExpanded, isMobileDevice]);
+  }, [isAnyPanelExpanded, isMobileDevice]);
 
   const [newBubbleText, setNewBubbleText] = useState("");
   const [bubbleStyle, setBubbleStyle] = useState<
@@ -8107,9 +8117,14 @@ ${manifestImages}  </manifest>
   if (createMode === "document") {
     return (
       <div className="flex-1 bg-background flex flex-col overflow-hidden h-full min-h-0">
-        <header className="sticky top-0 z-[150] w-full border-b bg-background/80 backdrop-blur-md shrink-0 no-print overflow-visible">
-          <div className="w-full px-2 h-11 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-0.5 shrink-0">
+        <header className={cn(
+          "w-full border-b backdrop-blur-md shrink-0 no-print overflow-visible transition-all",
+          isStoryCanvasExpanded
+            ? "fixed top-0 inset-x-0 z-[10001] bg-background/95 shadow-md"
+            : "sticky top-0 z-[150] bg-background/80"
+        )}>
+          <div className="w-full px-2 h-11 flex items-center justify-between gap-2 relative overflow-visible">
+            <div className="flex items-center gap-0.5 shrink-0 relative overflow-visible z-20">
               <Button
                 variant="ghost"
                 size="sm"
@@ -8123,9 +8138,15 @@ ${manifestImages}  </manifest>
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => setCreateMode("select")}
+                onClick={() => {
+                  if (isStoryCanvasExpanded) {
+                    setExpandedInlineCanvasId(null);
+                  } else {
+                    setCreateMode("select");
+                  }
+                }}
                 className="w-8 h-8 shrink-0"
-                title={t("back") || "Back"}
+                title={isStoryCanvasExpanded ? "Exit Full Panel" : (t("back") || "Back")}
               >
                 <ChevronLeft className="w-4 h-4" />
               </Button>
@@ -8543,7 +8564,7 @@ ${manifestImages}  </manifest>
                   </div>
 
                   {/* Vertical drawing toolbar positioned relative to the right side of the left sidebar */}
-                  {isDrawingMode && isPortrait && (
+                  {isDrawingMode && isPortrait && !isStoryCanvasExpanded && (
                     <div
                       data-portrait-drawing-sidebar="true"
                       className="absolute top-3 left-full ml-2.5 z-50 pointer-events-auto shrink-0"
@@ -8970,11 +8991,16 @@ ${manifestImages}  </manifest>
         </main>
         {renderGoogleDriveDialog()}
 
-        {/* In Portrait mode when sidebar is closed, render vertical drawing toolbar */}
-        {isDrawingMode && isPortrait && !isSidebarOpen && (
+        {/* In Portrait mode when sidebar is closed (or in full-panel mode), render vertical drawing toolbar */}
+        {isDrawingMode && isPortrait && (!isSidebarOpen || isStoryCanvasExpanded) && (
           <div
             data-portrait-drawing-sidebar="true"
-            className="absolute top-14 left-2 sm:left-3 z-[45] pointer-events-auto"
+            className={cn(
+              "left-2 sm:left-3 pointer-events-auto",
+              isStoryCanvasExpanded
+                ? "fixed top-14 z-[10002]"
+                : "absolute top-14 z-[220]"
+            )}
           >
             {renderDrawingToolbar(true, true)}
           </div>
@@ -9035,6 +9061,8 @@ ${manifestImages}  </manifest>
               touchOff={touchOff}
               setTouchOff={setTouchOff}
               isDrawingMode={isDrawingMode}
+              isFullPanel={expandedInlineCanvasId === id}
+              onFullPanelChange={(expanded) => setExpandedInlineCanvasId(expanded ? id : null)}
               layers={comicLayers}
               activeLayerId={activeLayerId}
               layerGroups={layerGroups}
@@ -9066,6 +9094,7 @@ ${manifestImages}  </manifest>
                 }
               }}
               onDeleteCanvas={() => {
+                setExpandedInlineCanvasId((prev) => (prev === id ? null : prev));
                 element.remove();
                 setInlineCanvases((prev) => {
                   const updated = { ...prev };
@@ -11171,6 +11200,8 @@ interface InlineStoryCanvasProps {
   touchOff?: boolean;
   setTouchOff?: (val: boolean) => void;
   isDrawingMode?: boolean;
+  isFullPanel?: boolean;
+  onFullPanelChange?: (fullPanel: boolean) => void;
   layers?: ComicLayer[];
   activeLayerId?: string;
   layerGroups?: ComicLayerGroup[];
@@ -11196,6 +11227,8 @@ const InlineStoryCanvas: React.FC<InlineStoryCanvasProps> = ({
   touchOff = false,
   setTouchOff,
   isDrawingMode = true,
+  isFullPanel: controlledIsFullPanel,
+  onFullPanelChange,
   layers,
   activeLayerId,
   layerGroups,
@@ -11206,10 +11239,19 @@ const InlineStoryCanvas: React.FC<InlineStoryCanvasProps> = ({
   onWidthChange,
 }) => {
   const isMobile = useIsMobileDevice();
-  const [isFullPanel, setIsFullPanel] = useState(false);
+  const [localIsFullPanel, setLocalIsFullPanel] = useState(false);
+  const isFullPanel = controlledIsFullPanel !== undefined ? controlledIsFullPanel : localIsFullPanel;
+  const setIsFullPanel = (next: boolean) => {
+    if (onFullPanelChange) {
+      onFullPanelChange(next);
+    } else {
+      setLocalIsFullPanel(next);
+    }
+  };
   const [zoom, setZoom] = useState(100);
 
   useEffect(() => {
+    if (onFullPanelChange) return;
     if (isFullPanel && isMobile) {
       try {
         if (!document.fullscreenElement) {
@@ -11233,7 +11275,7 @@ const InlineStoryCanvas: React.FC<InlineStoryCanvasProps> = ({
         } catch (_) {}
       };
     }
-  }, [isFullPanel, isMobile]);
+  }, [isFullPanel, isMobile, onFullPanelChange]);
 
   const displayLabel = canvasLabel || `L${canvasIndex + 1}`;
 
@@ -11332,8 +11374,8 @@ const InlineStoryCanvas: React.FC<InlineStoryCanvasProps> = ({
       {/* Full-panel overlay filling entire area except toolbar, preserving ratio and displaying Comic Creator zoom bar */}
       {isFullPanel && createPortal(
         <div className={cn(
-          "fixed inset-0 z-[9999] bg-background flex flex-col items-center justify-between select-none pointer-events-auto overflow-hidden",
-          isMobile ? "top-0 p-1 sm:p-2 border-0" : "top-11 p-4 sm:p-6 border-t border-border"
+          "fixed inset-x-0 top-11 bottom-0 z-[9999] h-[calc(100dvh-44px)] bg-background flex flex-col items-center justify-between select-none pointer-events-auto overflow-hidden",
+          isMobile ? "p-1 sm:p-2 border-0" : "p-4 sm:p-6 border-t border-border"
         )}>
 
           {/* Centered Canvas Container with exact aspect ratio and margin space matching Comic Creator */}
